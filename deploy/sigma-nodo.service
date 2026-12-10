@@ -1,0 +1,16 @@
+[Unit]
+Description=SIGMA - adquisición ambiental
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+[Service]
+User=sigma
+SupplementaryGroups=i2c
+EnvironmentFile=/etc/sigma/nodo.env
+WorkingDirectory=/var/lib/sigma
+ExecStart=/usr/local/bin/nodo
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

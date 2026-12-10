@@ -1,0 +1,14 @@
+[Unit]
+Description=SIGMA - servidor municipal
+After=network.target
+[Service]
+User=sigma
+Environment=SIGMA_TOKENS=/etc/sigma/tokens.json
+WorkingDirectory=/var/lib/sigma
+ExecStart=/usr/local/bin/servidor
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

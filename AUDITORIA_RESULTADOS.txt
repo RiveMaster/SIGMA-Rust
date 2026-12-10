@@ -1,0 +1,11 @@
+Ronda 01: 10/10 OK
+Ronda 02: 10/10 OK
+Ronda 03: 10/10 OK
+Ronda 04: 10/10 OK
+Ronda 05: 10/10 OK
+Ronda 06: 10/10 OK
+Ronda 07: 10/10 OK
+Ronda 08: 10/10 OK
+Ronda 09: 10/10 OK
+Ronda 10: 10/10 OK
+TOTAL: 100/100 comprobaciones disponibles. Rust y hardware NO ejecutados.

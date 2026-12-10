@@ -1,9 +1,8 @@
 /target/
 /tokens.json
 *.env
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-/cola/
-/cola-demo/
+*.sqlite*
+/cola*/
 __pycache__/
+/calibracion-real.json
+*.key
