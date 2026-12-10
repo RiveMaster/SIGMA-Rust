@@ -1,5 +1,135 @@
 # SIGMA · Red municipal de calidad ambiental escolar
 
+## Propuesta vigente de hardware: diez estaciones Pro idénticas (10/12/2026)
+
+**Objetivo:** diez colegios, todos con los mismos tipos de mediciones independientes, una muestra por minuto, servidor municipal con Ubuntu Server 26.04 LTS, software en Rust y presupuesto máximo de **12.000 € IVA incluido para todo el proyecto**. No se trata de copiar las lecturas de SIGMA-10 al resto de estaciones.
+
+**Estado:** propuesta de adquisición y prototipo pendiente de validar. El código publicado sigue siendo v0.4 (Linux/Olimex A64 y piloto Alphasense SIGMA-10); la versión v0.5 auditada en ZIP aún no está publicada. Este README documenta el nuevo diseño ESP32-C6/SPEC, no implica que el firmware nuevo esté implementado ni que se haya demostrado su precisión o coste final. Las secciones de v0.2/v0.4 al final son documentación histórica del código existente, no la lista de compra vigente. Los CSV y Excel antiguos también corresponden al diseño previo.
+
+### Qué medirán las diez estaciones
+
+| Parámetro | Sensor propuesto | Unidad |
+|---|---|---|
+| CO₂ | Sensirion SCD41 (Adafruit 5190) | ppm |
+| NO₂ | SPEC 110-507 | µg/m³ |
+| O₃ | SPEC 110-406 | µg/m³ |
+| SO₂ | SPEC 110-601 | µg/m³ |
+| CO | SPEC 110-102 | mg/m³ |
+| PM2.5 / PM10 | Sensirion SEN55 | µg/m³ |
+| COV / NOx | Sensirion SEN55 | índices sin unidad |
+| Temperatura / humedad / presión | BME280 | °C / % / hPa |
+
+OX no es un séptimo contaminante independiente de la OMS: el OX-B431 de Alphasense responde a oxidantes NO₂+O₃. En este rediseño el SPEC 110-406 es un candidato específico para O₃; debe evaluarse la sensibilidad cruzada a NO₂ y otros gases según ficha técnica y ensayos. No trasladar sin validación la resta OX−NO₂ del código anterior. Los índices NOx y COV no son concentraciones de NO₂ ni de COV individuales.
+
+### Lista de compra — sensores y electrónica (10 estaciones)
+
+Importes de referencia del presupuesto anterior, con IVA español incluido o calculado al 21 %. Los enlaces permiten consultar precios públicos sin cuenta profesional; no se ha verificado el proceso de pago, todos los portes ni la disponibilidad de diez unidades. No son ofertas vinculantes. Verificar el carrito, descuentos y referencias antes de comprar.
+
+| Producto / referencia | Uds./nodo | Uds. total | €/ud. | Total € | Compra / consulta |
+|---|---:|---:|---:|---:|---|
+| Sensirion SCD41, Adafruit 5190 | 1 | 10 | 53,65 | 536,50 | [DigiKey](https://www.digikey.es/es/products/detail/adafruit-industries-llc/5190/15194670) |
+| SPEC NO₂ 110-507 | 1 | 10 | 21,48 | 214,80 | [DigiKey](https://www.digikey.es/es/products/detail/spec-sensors-a-division-of-interlink-electronics/110-507/7689225) |
+| SPEC O₃ 110-406 | 1 | 10 | 21,25 | 212,50 | [DigiKey](https://www.digikey.es/es/products/detail/spec-sensors-a-division-of-interlink-electronics/110-406/7689223) |
+| SPEC CO 110-102 | 1 | 10 | 21,25 | 212,50 | [DigiKey](https://www.digikey.es/es/products/detail/spec-sensors-a-division-of-interlink-electronics/110-102/6136363) |
+| SPEC SO₂ 110-601 | 1 | 10 | 21,25 | 212,50 | [DigiKey, catálogo: buscar 110-601](https://www.digikey.es/es/products/filter/sensores-de-gas/530?s=N4IgjCBcoLQCxVAYygMwIYBsDOBTANCAG4B2aWehA9lANogCcArAEwsDMIAuoQA4AuUECAC+YoA) |
+| Sensirion SEN55-SDN-T | 1 | 10 | 32,17 | 321,70 | [DigiKey](https://www.digikey.es/es/products/detail/sensirion-ag/SEN55-SDN-T/16342756) |
+| BME280 Adafruit 2652 | 1 | 10 | 16,06 | 160,60 | [DigiKey](https://www.digikey.es/es/products/detail/adafruit-industries-llc/2652/5604372) |
+| Olimex ESP32-C6-DevKit-Lipo | 1 | 10 | 10,83 | 108,30 | [Olimex](https://www.olimex.com/Products/IoT/ESP32-C6/ESP32-C6-DevKit-Lipo/) |
+| Texas Instruments LMP91000 | 4 | 40 | 5,07 | 202,80 | [DigiKey](https://www.digikey.es/es/products/detail/texas-instruments/LMP91000SDX-NOPB/2514655) |
+| ADS1115 Adafruit 1085 | 1 | 10 | 16,06 | 160,60 | [DigiKey](https://www.digikey.es/es/products/detail/adafruit-industries-llc/1085/5761229) |
+| PCB, montaje, multiplexación I²C o MENB, referencia analógica, pasivos, almacenamiento y accesorios | 1 lote | 10 | 70,00 | 700,00 | Estimación; diseño y fabricación pendientes |
+| **Subtotal** | | | | **3.042,80** | |
+
+Desglose: sensores 187,11 €/nodo, control y AFE/ADC 47,17 €/nodo, PCB y accesorios 70 €/nodo. Los SPEC son celdas amperométricas, no módulos digitales calibrados. Se propone un LMP91000 por gas, con selección de interfaz mediante MENB individual o multiplexor I²C (dirección fija compartida; mantener polarización de cada celda según especificaciones). ADS1115: cuatro entradas analógicas para las cuatro salidas del AFE. Confirmar polarización, ganancia, referencia, offset, ruido, deriva, rango dinámico, compatibilidad de alimentación y resolución efectiva; la selección de 16 bits no demuestra resolución ambiental. Ver [LMP91000](https://www.ti.com/product/LMP91000), [ADS1115](https://www.ti.com/product/ADS1115). El esquema eléctrico y PCB definitivos aún no existen.
+
+### Alimentación, montaje y servidor
+
+| Producto / partida | Cantidad | €/ud. | Total € | Compra / consulta |
+|---|---:|---:|---:|---|
+| Panel solar monocristalino 100 W | 10 | 59,90 | 599,00 | [Baterías Online](https://bateriasonline.com/es/placas-solar/panel-solar-monocristalino-100w.html) |
+| Batería ECO-WORTHY LiFePO4 12,8 V 30 Ah | 10 | 99,99 | 999,90 | [ECO-WORTHY](https://es.eco-worthy.com/products/bateria-litio-lifepo4-12v-30ah) — agotada en consulta previa; protección de carga en frío pendiente |
+| Victron SmartSolar MPPT 75/15 | 10 | 57,60 | 576,00 | [Electricieza](https://tienda.electricieza.es/tienda/smartsolar-mppt-75-15/) |
+| Convertidor DC/DC 5 V 3 A | 10 | 9,61 | 96,10 | [Mauser](https://mauser.es/035-0414/conversor-12vdc-5vdc-3a-15w-com-ficha-dc-5-5x2-1mm) |
+| Armario Fematel IP65 | 10 | 63,16 | 631,60 | [MediaLectro](https://medialectro.es/material-de-electricidad/cajas-y-tapaderas-fematel/cajas-y-armarios-estancos/2506-armario-estanco-abs-ip65-400x300x200mm.html) |
+| Soportes, garita, cableado, protección y montaje mecánico | 10 lotes | 112,90 | 1.129,00 | Estimación agrupada; enlaces orientativos abajo |
+| Dell PowerEdge T430 reacondicionado (32 GB, 2 SSD 1 TB, RAID) | 1 | 1.332,21 | 1.332,21 | [ComprarOrdenador](https://www.comprarordenador.com/go9/IDPRODKITSERVER/77353FREEDOS/servidor-dell-t430-e5-2673v3-xeon32gb-ssd-2tb2x1tb) |
+| SAI Salicru SPS 2000 ONE BL | 1 | 183,99 | 183,99 | [PcComponentes](https://www.pccomponentes.com/salicru-sps-2000-one-bl-sai-linea-interactiva-con-4-salidas-schuko-2000va-1200w) |
+| WD Elements 2 TB, copia externa | 1 | 129,41 | 129,41 | [PcComponentes, catálogo](https://www.pccomponentes.com/marcas/western-digital/discos-duros/2tb) |
+
+Accesorios que deben quedar dentro de la partida agrupada: [garita TFA](https://www.tiendafotovoltaica.es/epages/61359426.mobile/es_ES/%3BClassicView%3D1?ObjectPath=%2FShops%2F61359426%2FProducts%2F%2298.1114.02+garita+TFA%22), [soporte solar inclinable](https://www.tiendafotovoltaica.es/Soporte-de-panel-solar-inclinable-10-a-60), [cable MC4](https://mauser.es/019-1162/cable-de-energia-solar-4mm-con-conector-mc4-y-terminal-rojo-negro-2x5m), [cable SEN5X](https://www.digikey.es/es/products/detail/sensirion-ag/SEN5X-JUMPER-6-PIN-JST-GHR-06V-S-CABLE-SET/20507225), [fusibles](https://mauser.es/electronica/fusibles-y-accesorios). Mástil, anclajes, prensaestopas, protección de entrada/salida de aire y compartimento de batería por definir. La partida agrupada no es una cotización de todos ellos.
+
+### Presupuesto provisional integral
+
+| Partida | Total € |
+|---|---:|
+| Sensores de 10 nodos | 1.871,10 |
+| Control, AFE y ADC | 471,70 |
+| PCB y accesorios (estimación) | 700,00 |
+| Alimentación solar | 2.271,00 |
+| Carcasas, soportes, cableado y protecciones | 1.760,60 |
+| Servidor, SAI y backup | 1.645,61 |
+| Instalación (estimación) | 1.000,00 |
+| Calibración (estimación) | 1.000,00 |
+| Transporte e imprevistos (estimación) | 540,50 |
+| **Total provisional** | **11.260,51** |
+| **Margen hasta 12.000 €** | **739,49** |
+
+El límite es de 12.000 € IVA incluido, no un presupuesto por nodo. Las partidas sin cotización deben verificarse con el margen disponible. La batería está pendiente de alternativa disponible; la calibración de 40 celdas y la fabricación electrónica pueden superar los importes asignados. No afirmar cumplimiento presupuestario definitivo sin ofertas completas. No aprobar compras masivas sin prototipo validado.
+
+### Arquitectura y alimentación
+
+- Diez nodos SIGMA-01 a SIGMA-10 con sensores propios, ESP32-C6 Wi-Fi y firmware Rust embebido (por desarrollar). I²C a 3,3 V para lógica, SEN55 a 5 V conforme a su ficha; comprobar pinout, pull-ups, compatibilidad eléctrica y convertidores. Almacenamiento persistente y cola offline, RTC/NTP, HTTPS y credencial individual. No publicar secretos.
+- Servidor municipal Ubuntu Server 26.04 LTS, Rust/Axum, SQLite, HTTPS, panel web, copias independientes. Confirmar admisión del servidor reacondicionado, RAID 1, firmware, soporte y consumo. La API y panel v0.4 existen; el registro de calibraciones debe pasar de un único ID global a una autorización individual por nodo. Las diez tarjetas deben tener las mismas variables con valores independientes; ausencia de lectura = null, nunca cero ni copia del nodo 10.
+- Consumo objetivo para panel 100 Wp con 1,5 HSP y eficiencia supuesta 65 %: 97,5 Wh/día, equilibrio a 4,06 W medios. Batería 30 Ah × 12,8 V × 80 % = 307,2 Wh utilizables teóricos; a 4 W, 3,2 días sin sol. Margen energético a 4 W: 1,5 Wh/día, insuficiente para afirmar autonomía invernal. Medir potencia real, dimensionar con PVGIS, sombras, temperatura, envejecimiento y pérdidas. Comprobar bloqueo de carga bajo cero. Mantener polarización estable de celdas según fabricante.
+- Caja IP65 para electrónica; muestreo ventilado protegido de lluvia y radiación directa, a unos 1,5 m de altura, montaje seguro fuera del alcance. La estación completa no está certificada IP65.
+
+### Referencias sanitarias y aceptación
+
+| Contaminante | Guía OMS 2021 | Ventana |
+|---|---:|---|
+| PM2.5 | 15 µg/m³ | 24 h |
+| PM10 | 45 µg/m³ | 24 h |
+| NO₂ | 25 µg/m³ | 24 h |
+| O₃ | 100 µg/m³ | 8 h |
+| SO₂ | 40 µg/m³ | 24 h |
+| CO | 4 mg/m³ | 24 h |
+
+Referencias anuales PM2.5 5, PM10 15, NO₂ 10 µg/m³; ozono temporada máxima 60 µg/m³. Las guías tienen condiciones estadísticas; no comparar lecturas instantáneas ni afirmar homologación. [OMS](https://www.who.int/es/news-room/fact-sheets/detail/ambient-%28outdoor%29-air-quality-and-health) · [Tabla OMS 2021](https://www.ncbi.nlm.nih.gov/books/NBK574582/table/fm-ch1.tab1/) · [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en).
+
+Los SPEC necesitan calibración individual, compensación ambiental, evaluación de interferencias, ruido, deriva e incertidumbre. La resolución indicada para NO₂ puede ser insuficiente cerca de 13 ppb (guía diaria de 25 µg/m³ aproximadamente a 20 °C y presión de referencia). Validar mediante co-ubicación con instrumentos de referencia y datos independientes; si la sensibilidad/precisión no resulta adecuada, no presentar concentraciones como válidas y revisar diseño o presupuesto. Probar primero un nodo completo; no comprometer las diez unidades antes de superar las pruebas y cerrar costes.
+
+### Descargar y probar el código existente en Ubuntu Server 26.04
+
+```bash
+sudo apt update
+sudo apt install -y git build-essential pkg-config curl python3 nodejs ca-certificates
+git clone https://github.com/RiveMaster/SIGMA-Rust.git
+cd SIGMA-Rust
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+cargo test --all-targets
+cargo build --release
+# Solo si no existe tokens.json:
+python3 deploy/generar_tokens.py
+python3 deploy/demo.py
+```
+
+La demo actual v0.4 muestra diez colegios, pero simula gases electroquímicos únicamente en SIGMA-10; **todavía no representa las diez estaciones Pro propuestas**. Acceder por túnel SSH desde otro ordenador: `ssh -L 8080:127.0.0.1:8080 usuario@IP_SERVIDOR` y abrir http://localhost:8080. Para actualizar: `git pull --ff-only origin master` y recompilar. No regenerar tokens existentes.
+
+### Trabajo pendiente
+
+1. Diseñar y validar PCB de cuatro canales SPEC, incluyendo polarización, protección y almacenamiento.
+2. Portar adquisición Linux a Rust embebido ESP32-C6; revisar contrato de datos y calibración (cuatro señales, no las ocho WE/AE de Alphasense).
+3. Eliminar restricción exclusiva SIGMA-10 en nodo, servidor, calibración y simulador; pruebas de aislamiento por nodo y autorización individual.
+4. Validar prototipo en laboratorio y campo, energía, conectividad y seguridad mecánica; cerrar precios y comprobar stock.
+5. Actualizar CSV y Excel, publicar firmware y ejecutar pruebas de integración/CI. No se ha modificado el código ni los presupuestos históricos en esta actualización documental.
+
+---
+
+## Documentación histórica del software publicado (v0.4)
+
+Lo siguiente conserva las instrucciones, especificaciones y referencias de la versión Linux publicada. No utilizar sus referencias Alphasense ni sus cantidades Basic/Pro como presupuesto de compra vigente.
+
 Propuesta para 10 colegios de Logroño. Código Rust de referencia, no validado en hardware. Versión 0.4.0. Incluye nodo Linux, API municipal, SQLite, panel HTML sin servicios externos y simulador de diez nodos. Las mediciones reales y simuladas tienen bases de datos y colas distintas. El firmware de la aplicación es libre (MIT); los componentes comerciales pueden incluir firmware propietario. No es una estación oficial ni una alarma sanitaria.
 
 ## Ejecutar una demostración (Linux, sin sensores)
