@@ -132,6 +132,38 @@ Cada nodo tendrá una credencial propia y una cola local para guardar muestras c
 
 **Energía y exterior:** panel de 100 W, batería LiFePO4 de 30 Ah, caja IP65 para electrónica y toma de aire a unos 1,5 m. Con 1,5 horas solares pico y un rendimiento supuesto del 65 %, se estiman 97,5 Wh/día; a 4 W de consumo medio, 3,2 días teóricos sin sol. El margen diario es solo 1,5 Wh. Validar consumo, sombras, frío, protección de carga bajo cero y montaje seguro. La estación completa no está certificada IP65.
 
+## Montaje visual de una estación Pro
+
+> Esquema conceptual para el prototipo ESP32-C6/SPEC. No es un plano eléctrico definitivo. La placa de acondicionamiento, los niveles, la protección eléctrica y el soporte mecánico requieren validación antes de energizar o instalar el equipo en un colegio.
+
+```mermaid
+flowchart TD
+    PV["Panel solar 100 W"] --> MPPT["Regulador MPPT 75/15"]
+    MPPT <-->|Carga| BAT["Batería LiFePO4 12,8 V / 30 Ah"]
+    BAT --> F["Distribución DC protegida"]
+    F --> DC["Convertidor 5 V"]
+    DC --> ESP["ESP32-C6 · lógica 3,3 V"]
+    DC --> SEN["SEN55 · alimentación 5 V"]
+    ESP <-->|I2C| SEN
+    ESP <-->|I2C| SCD["SCD41 · CO₂"]
+    ESP <-->|I2C| BME["BME280 · meteorología"]
+    SPEC["4 celdas SPEC · NO₂ / O₃ / SO₂ / CO"] --> AFE["4 LMP91000 · PCB a validar"]
+    AFE -->|4 salidas analógicas| ADC["ADS1115"]
+    ADC <-->|I2C| ESP
+    ESP -->|Wi-Fi / HTTPS| SERVER["Servidor Ubuntu · SQLite"]
+    SERVER --> WEB["Panel web SIGMA"]
+```
+
+| Paso | Montaje |
+|---|---|
+| 1. Estructura | Fijar base y mástil dimensionados para viento; montar soporte solar y armario. |
+| 2. Caja | Sujetar batería, regulador, protecciones y electrónica. Separar cables de potencia de señales. Comprobar espacio y disipación térmica. |
+| 3. Sensores | Colocar el BME280 en garita ventilada; SCD41, SEN55 y celdas SPEC en compartimentos de muestreo protegidos de lluvia, comunicados con el aire exterior. Mantener separadas entrada y salida del SEN55. |
+| 4. Cableado | Aislar panel y batería antes de manipular. Dimensionar fusibles y cables, comprobar polaridad y tensiones. Conectar batería al MPPT antes del panel, siguiendo el manual del fabricante. Las salidas LMP91000 hacia el ADS1115 son analógicas; el ADS1115 se comunica con ESP32 por I²C. |
+| 5. Pruebas | Comprobar alimentación, comunicación, fallos de sensores, pérdida de Wi-Fi y recuperación de datos. Calibrar gases antes de publicar concentraciones. |
+
+Las señales I²C deben respetar lógica de 3,3 V. No alimentar todos los sensores directamente a 5 V. El punto de muestreo a unos 1,5 m es orientativo; evitar fuentes locales no representativas y accesos de alumnos. Verificar orientación e inclinación con un estudio solar del emplazamiento. La caja IP65 protege la electrónica, no debe impedir el acceso del aire a los sensores. Montaje y protecciones por personal competente.
+
 ## 5. Probar el código actual en Ubuntu Server 26.04
 
 No necesitas sensores para ejecutar la simulación.
