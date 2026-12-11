@@ -118,8 +118,10 @@ Todas las estaciones tendrán las mismas variables, pero **cada una medirá sus 
 
 ## 4. Cómo funciona
 
+Arquitectura objetivo. El código de referencia en master sigue utilizando HTTPS POST; la evolución MQTT se explica a continuación.
+
 ```text
-Sensores → ESP32-C6 (Rust) → Wi-Fi / HTTPS
+Sensores → ESP32-C6 (Rust, pendiente) → Wi-Fi / MQTT con TLS (propuesto)
                                   ↓
                      Servidor municipal Ubuntu
                                   ↓
@@ -131,6 +133,90 @@ Sensores → ESP32-C6 (Rust) → Wi-Fi / HTTPS
 Cada nodo tendrá una credencial propia y una cola local para guardar muestras cuando falle la red. El diseño prevé recuperar la comunicación sin duplicar registros. El servidor conserva los datos y muestra lecturas recientes y medias. Los modos real y simulado deben permanecer separados. No publicar credenciales ni abrir el puerto interno a Internet.
 
 **Energía y exterior:** panel de 100 W, batería LiFePO4 de 30 Ah, caja IP65 para electrónica y toma de aire a unos 1,5 m. Con 1,5 horas solares pico y un rendimiento supuesto del 65 %, se estiman 97,5 Wh/día; a 4 W de consumo medio, 3,2 días teóricos sin sol. El margen diario es solo 1,5 Wh. Validar consumo, sombras, frío, protección de carga bajo cero y montaje seguro. La estación completa no está certificada IP65.
+
+## 4.1. Por qué hemos elegido estas tecnologías
+
+El objetivo es medir en diez colegios con un presupuesto limitado, reducir el mantenimiento y conservar el control municipal de los datos. Las decisiones siguientes son criterios de diseño, no resultados de pruebas de rendimiento o precisión.
+
+### Software y servidor
+
+| Tecnología | Por qué la elegimos | Qué debemos tener en cuenta |
+|---|---|---|
+| Rust | Compila a código nativo, no necesita recolector de basura y su sistema de tipos y propiedad ayuda a prevenir errores de memoria y concurrencia. Es útil para un servicio continuo y para compartir lógica entre servidor y nodos. | No elimina todos los fallos; el acceso a hardware y las dependencias deben probarse. Frente a Python exige más desarrollo inicial; frente a C/C++ ofrece mayores garantías de seguridad de memoria en código seguro. |
+| Cargo | Gestiona dependencias, compilación y pruebas de Rust con una herramienta común. | Revisar versiones y vulnerabilidades de dependencias. |
+| Ubuntu Server 26.04 LTS | Permite administrar un servidor Linux sin entorno gráfico, con paquetes, actualizaciones de seguridad y herramientas conocidas por administradores. | Mantenerlo actualizado y verificar compatibilidad del equipo. |
+| Axum y Tokio | Axum implementa la API HTTP y Tokio permite atender conexiones de forma asíncrona. | La versión actual usa acceso a SQLite protegido por un mutex; no es una garantía de escalabilidad ilimitada. |
+| SQLite | Diez estaciones producen unas 14.400 muestras al día (5.256.000 al año de 365 días). Una base de datos local evita administrar otro servicio y permite consultas e históricos. WAL y sincronización completa favorecen la recuperación. | Un escritor a la vez; medir rendimiento y crecimiento. PostgreSQL sería una alternativa si aumentan mucho los usuarios, nodos o análisis concurrentes. |
+| JSON | Formato legible, fácil de probar y compatible con Rust, Python y la web. Permite distinguir una lectura ausente (`null`) de un cero real. | Más voluminoso que CBOR o formatos binarios; aceptable como punto de partida para diez nodos. |
+| HTML, CSS y JavaScript | Panel accesible desde el navegador sin instalar aplicaciones ni depender de servicios externos para la interfaz. | No sustituye a la autenticación del proxy ni a las pruebas de accesibilidad. |
+| Python | Facilita la simulación, scripts de administración y el puente MQTT experimental, sin reescribir la adquisición ni la API Rust. | No se ejecutará como firmware del ESP32-C6; el puente experimental añade un proceso que mantener. |
+| Caddy / HTTPS | Proxy TLS delante de Axum; permite gestionar certificados y mantener la API interna en localhost. | Configurar DNS, certificados, firewall y política de acceso municipal. |
+| Git, GitHub y MIT | Historial de cambios, revisión de código, colaboración y licencia permisiva para reutilizar el software propio. | No publicar tokens, claves, bases de datos reales ni calibraciones privadas; revisar licencias de dependencias. |
+
+### Comunicaciones: por qué MQTT + HTTPS
+
+Al principio se eligió HTTPS POST porque diez envíos por minuto son una carga pequeña, el servidor puede responder a cada petición y no se necesita un broker. Con la necesidad de enviar órdenes y avisos a un colegio concreto, proponemos una arquitectura híbrida.
+
+| Método | Uso en SIGMA | Motivo |
+|---|---|---|
+| MQTT sobre TLS (habitualmente 8883) | Mediciones, estado y avisos individuales | Publicación/suscripción bidireccional, mensajes pequeños, reconexión y canales independientes por nodo. QoS 1 permite reintentos, aunque puede duplicar mensajes. |
+| HTTPS POST | API de recepción original y compatibilidad | Peticiones sencillas, autenticadas y fáciles de depurar. En la rama experimental, el puente llama a la API mediante HTTP **solo en localhost**, no por Internet. |
+| HTTPS GET | Panel web y futura descarga de archivos de actualización | Compatible con navegadores y descargas de archivos; permite verificar certificados, tamaño, hash y, para firmware, firma digital. La descarga e instalación OTA aún no están implementadas. |
+| Mosquitto | Broker MQTT en el servidor municipal | Software abierto que distribuye mensajes entre nodos, administrador y puente. Evita desarrollar un broker propio. |
+| Wi-Fi | Conexión de las estaciones a la red del colegio | Aprovecha infraestructura existente si hay cobertura y autorización, sin contratar diez líneas móviles. | 
+
+```mermaid
+flowchart LR
+    N["Nodo Linux / futuro ESP32-C6"] <-->|MQTT con TLS| M["Mosquitto"]
+    A["Administrador autorizado"] -->|Aviso a un nodo| M
+    M <-->|Mediciones y ACK| B["Puente Python"]
+    B -->|HTTP POST en localhost| R["API Rust"]
+    R --> D["SQLite"]
+    W["Navegador"] -->|HTTPS| P["Caddy"]
+    P --> R
+    N -.->|Futura descarga HTTPS firmada| F["Archivos de actualización"]
+```
+
+Ejemplo de canales MQTT para SIGMA-04: `sigma/real/SIGMA-04/mediciones`, `estado`, `comandos`, `ack` y `recibido` (cada sufijo bajo el mismo prefijo). Cada estación tiene credenciales y permisos propios. El modo demo utiliza `sigma/demo/...`.
+
+- **Fiabilidad:** no basta el PUBACK de MQTT: el nodo conserva la muestra local hasta recibir un ACK de aplicación después de que la API confirme el almacenamiento. La clave nodo + fecha evita duplicados; la rama experimental mantiene esta lógica.
+- **Seguridad:** TLS, certificado verificado, credenciales distintas y reglas ACL por nodo. MQTT no es cifrado por sí solo. La demo usa un broker local sin TLS exclusivamente para pruebas.
+- **Actualización remota:** MQTT notifica a qué nodo va el archivo; el mecanismo experimental valida y guarda el aviso, no ejecuta órdenes arbitrarias. HTTPS para descargar y verificar firmware firmado es un objetivo pendiente, así como la instalación segura, protección contra versiones antiguas y recuperación ante fallos.
+- **Alternativas:** WebSocket mantiene un canal bidireccional pero obliga a diseñar más lógica de distribución; TCP/UDP directos requieren más trabajo de protocolo y seguridad (UDP no garantiza entrega); CoAP puede ahorrar recursos, pero integra peor con la infraestructura web prevista. MQTT introduce un broker, más configuración y un punto adicional de fallo. La ventaja energética frente a HTTPS debe medirse, no darse por demostrada.
+
+### Sensores y electrónica
+
+| Componente | Por qué se propone |
+|---|---|
+| SCD41 | Mide CO₂ mediante tecnología fotoacústica NDIR; proporciona una medición específica de CO₂ en lugar de estimarlo a partir de COV. Es complementario a los seis contaminantes de la OMS. Validar condiciones exteriores y calibración. |
+| SEN55 | Integra partículas PM2.5/PM10 e índices COV/NOx en un módulo, reduciendo cableado y número de sensores. Los índices no son concentraciones de gases; requiere flujo de aire y protección frente a condensación. |
+| SPEC 110-507 (NO₂), 110-406 (O₃), 110-102 (CO), 110-601 (SO₂) | Cuatro celdas electroquímicas específicas para completar los seis contaminantes prioritarios junto con las partículas. Se proponen por su coste frente a Alphasense, para equipar los diez colegios por igual. Falta demostrar sensibilidad, selectividad, calibración e incertidumbre; no se garantiza equivalencia con instrumentos oficiales. |
+| BME280 | Mide temperatura, humedad y presión en un solo módulo. Aporta contexto meteorológico y datos para evaluar compensaciones ambientales, sin garantizar por sí mismo la corrección de los gases. |
+| ESP32-C6 | Microcontrolador con Wi-Fi integrado y menor coste que un ordenador Linux completo. Puede reducir el consumo, pero hay que medirlo con los sensores reales. El firmware Rust embebido está pendiente; Olimex A64/Linux sigue siendo la plataforma del código de referencia. |
+| I²C | Permite comunicar varios sensores digitales con dos líneas de señal y masa común. Verificar niveles de 3,3 V, direcciones y longitud del bus; un cortocircuito puede afectar a varios sensores. |
+| 4 × LMP91000 | Cada celda SPEC necesita acondicionamiento de su pequeña corriente y polarización adecuada. Un circuito por gas permite ajustar el canal; resolver la dirección I²C compartida y mantener la polarización. |
+| ADS1115 | Convertidor analógico-digital de 16 bits con cuatro entradas para digitalizar las cuatro salidas del acondicionamiento. Los 16 bits no garantizan la precisión de las concentraciones. |
+| PCB y conectores | Una placa común permite repetir el montaje y reducir errores de cableado en las diez estaciones. El circuito, referencias analógicas, protección y costes todavía deben validarse. |
+
+### Energía, montaje y almacenamiento
+
+| Elemento | Por qué se propone |
+|---|---|
+| Panel solar de 100 W | Evita depender de una toma de corriente en cada patio. Se ha elegido como compromiso entre precio, tamaño y potencia; el margen estimado en invierno es pequeño. |
+| LiFePO4 de 30 Ah | Almacena energía para la noche y días nublados; química con buena vida de ciclos y estabilidad térmica relativa. Validar protección de carga bajo cero, capacidad, BMS y disponibilidad. |
+| MPPT Victron 75/15 | Adapta el punto de trabajo del panel para aprovechar energía solar y gestionar la carga. Configurar el perfil de batería y comprobar límites eléctricos. |
+| DC/DC 5 V | Reduce la tensión variable de la batería a una alimentación apropiada para la electrónica de 5 V; los circuitos de 3,3 V requieren su regulación correspondiente. |
+| Caja IP65 y prensaestopas | Protegen la electrónica del polvo y chorros de agua según la clasificación de la envolvente; la estación montada no está certificada y el muestreo necesita acceso al aire. |
+| Garita, mástil y soporte | Ayudan a evitar radiación solar directa sobre sensores meteorológicos y permiten una posición de muestreo representativa y un panel orientable. Comprobar viento, anclajes y seguridad escolar. |
+| Fusibles, cables y borneras | Protegen los conductores y facilitan mantenimiento; dimensionar protecciones según corriente, sección y capacidad de corte. |
+| Dell PowerEdge T430 reacondicionado | Permite concentrar base de datos, API, broker y panel en un servidor municipal con 32 GB RAM y dos SSD, dentro del presupuesto provisional. Confirmar soporte, consumo, garantía y aceptación municipal. |
+| RAID 1, SAI y disco externo | El espejo reduce el impacto de un fallo de disco, el SAI protege frente a cortes y la copia independiente permite recuperar datos. RAID no es una copia de seguridad; probar restauraciones. |
+| Cola local y muestra cada minuto | Permiten seguir midiendo si falla la red y obtener series comparables entre colegios sin tráfico excesivo. El nodo Linux guarda hasta 10.080 muestras (7 días a 1/min); el almacenamiento del ESP32-C6 aún debe dimensionarse. |
+| Diez estaciones iguales | Simplifican compras, repuestos, mantenimiento y comparación de colegios. Cada una mide independientemente y necesita calibración propia. |
+
+La calibración, instalación y reserva de imprevistos son necesarias para que el proyecto sea utilizable y mantenible, no solo para comprar sensores. Los 11.260,51 € siguen siendo una estimación; no son una oferta cerrada.
+
+**Estado de esta rama (`master`):** el código v0.4 utiliza HTTPS POST para las mediciones. La arquitectura híbrida se desarrolla en la [rama mqtt-hibrido](https://github.com/RiveMaster/SIGMA-Rust/tree/mqtt-hibrido); aún no está integrada en master.
 
 ## Montaje visual de una estación Pro
 
@@ -150,7 +236,7 @@ flowchart TD
     SPEC["4 celdas SPEC · NO₂ / O₃ / SO₂ / CO"] --> AFE["4 LMP91000 · PCB a validar"]
     AFE -->|4 salidas analógicas| ADC["ADS1115"]
     ADC <-->|I2C| ESP
-    ESP -->|Wi-Fi / HTTPS| SERVER["Servidor Ubuntu · SQLite"]
+    ESP -->|Wi-Fi / MQTT con TLS propuesto| SERVER["Servidor Ubuntu · SQLite"]
     SERVER --> WEB["Panel web SIGMA"]
 ```
 
