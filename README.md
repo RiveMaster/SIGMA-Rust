@@ -321,5 +321,141 @@ Fuentes: [OMS](https://www.who.int/es/news-room/fact-sheets/detail/ambient-%28ou
 - [Auditoría del software v0.4](AUDITORIA.md) y [esquema de calibración anterior](calibration.schema.md).
 - [README técnico histórico completo](https://github.com/RiveMaster/SIGMA-Rust/blob/1170fb1d8c6ef1f75a6dbcf133ac25048a35f39d/README.md): instrucciones detalladas de Linux/A64, API, almacenamiento, calibración Alphasense y referencias del diseño antiguo.
 - [Presupuesto CSV anterior](presupuesto.csv) y [Excel anterior](presupuestos/SIGMA_Componentes_Precios_Links.xlsx): **archivos históricos**, no corresponden a la lista de compra actual.
+
+## 9. Montaje del circuito interno
+1. Alimentación de la ESP32-C6
+La electricidad seguirá este recorrido:
+Panel solar de 100 W
+        ↓
+Regulador Victron MPPT 75/15
+        ↕
+Batería LiFePO4 de 12,8 V y 30 Ah
+        ↓
+Distribución protegida mediante fusibles
+        ↓
+Convertidor DC/DC de 5 V
+        ↓
+ESP32-C6 y sensores
+
+
+La ESP32-C6 recibe 5 V regulados mediante su entrada de alimentación correspondiente. Para los componentes que necesitan 3,3 V se utilizará una alimentación regulada adecuada, dimensionada para todos ellos.
+
+Nunca debemos conectar directamente los 12,8 V de la batería a la ESP32-C6 ni a su conector para baterías LiPo.
+2. Pines que utilizaremos en la ESP32-C6
+Propongo utilizar el bus I²C disponible en el conector UEXT de la Olimex.
+Pin o señal	Función	Color de cable propuesto
+5 V	Alimentación	Rojo
+3,3 V	Alimentación de sensores	Naranja
+GND	Masa común	Negro
+GPIO6 (SDA)	Transmisión de datos I²C	Azul
+GPIO7 (SCL)	Reloj I²C	Amarillo
+
+Los GPIO6 y GPIO7 corresponden a las señales SDA y SCL del diseño Olimex. 
+PDF+1
+
+3. Conectar el SCD41 — CO₂
+Este sensor se conecta directamente mediante cuatro cables.
+SCD41 Adafruit	Conexión
+VIN	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+
+Dirección I²C: 0x62. 
+Adafruit Learning System
+
+4. Conectar el SEN55 — Partículas, COV y NOx
+Este sensor necesita 5 V de alimentación, aunque sus señales de comunicación son compatibles con la lógica de 3,3 V.
+Pin SEN55	Nombre	Conexión
+1	VDD	5 V
+2	GND	GND común
+3	SDA	GPIO6
+4	SCL	GPIO7
+5	SEL	GND
+6	NC	Sin conectar
+
+Dirección I²C: 0x69. 
+alldatasheet.es+1
+
+
+La conexión SEL a GND activa la interfaz I²C.
+5. Conectar el BME280 — Meteorología
+BME280 Adafruit	Conexión
+VIN	3,3 V
+GND	GND común
+SDI	GPIO6 (SDA)
+SCK	GPIO7 (SCL)
+
+Dirección I²C predeterminada: 0x77. 
+Adafruit Learning System
+
+
+Este sensor estará situado fuera del armario estanco, dentro de la garita meteorológica.
+6. Conectar los cuatro sensores SPEC
+Los sensores electroquímicos no se pueden conectar directamente a la ESP32-C6. Cada uno necesita su propio LMP91000, que acondiciona la señal eléctrica generada por el sensor.
+Sensor	Gas	Conexión
+SPEC 110-507	NO₂	LMP91000 nº 1
+SPEC 110-406	O₃	LMP91000 nº 2
+SPEC 110-102	CO	LMP91000 nº 3
+SPEC 110-601	SO₂	LMP91000 nº 4
+
+Cada celda tiene tres electrodos que se conectarán a su correspondiente circuito LMP91000.
+Electrodo del sensor	LMP91000
+WE (trabajo)	WE
+RE (referencia)	RE
+CE (contraelectrodo)	CE
+
+La polarización, ganancia y tensión de referencia deben configurarse específicamente para cada modelo de sensor.
+Conexión de los LMP91000
+Señal LMP91000	Conexión
+VDD	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+MENB	GPIO independiente por LMP91000
+VOUT	Entrada analógica del ADS1115
+
+Los cuatro LMP91000 tienen la misma dirección I²C (0x48), por lo que debemos utilizar sus pines MENB para seleccionarlos individualmente durante la comunicación, manteniendo la polarización de los sensores. 
+ti.com+1
+
+7. Conectar el ADS1115
+El ADS1115 convierte las señales analógicas de los cuatro LMP91000 en datos digitales que puede leer la ESP32.
+ADS1115	Conexión
+VDD / VIN	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+ADDR	3,3 V
+A0	VOUT del LMP91000 de NO₂
+A1	VOUT del LMP91000 de O₃
+A2	VOUT del LMP91000 de CO
+A3	VOUT del LMP91000 de SO₂
+ALRT	Sin conectar inicialmente
+
+Al configurar ADDR a 3,3 V, el ADS1115 tendrá la dirección 0x49, evitando el conflicto con los LMP91000. 
+Adafruit Learning System+1
+
+8. Resumen de las conexiones
+Componente	Alimentación	Comunicación	Dirección
+ESP32-C6	5 V	Wi-Fi	—
+SCD41	3,3 V	I²C	0x62
+SEN55	5 V	I²C	0x69
+BME280	3,3 V	I²C	0x77
+ADS1115	3,3 V	I²C	0x49
+LMP91000 nº 1	3,3 V	I²C / analógica	0x48
+LMP91000 nº 2	3,3 V	I²C / analógica	0x48
+LMP91000 nº 3	3,3 V	I²C / analógica	0x48
+LMP91000 nº 4	3,3 V	I²C / analógica	0x48
+SPEC NO₂	Mediante LMP91000	Analógica	—
+SPEC O₃	Mediante LMP91000	Analógica	—
+SPEC CO	Mediante LMP91000	Analógica	—
+SPEC SO₂	Mediante LMP91000	Analógica	—
+
+9. Cómo realizaría el montaje
+Utilizaría una PCB personalizada para SIGMA, sobre la que instalaríamos la ESP32-C6, los cuatro LMP91000, el ADS1115 y los conectores para los sensores. Esto reduciría la cantidad de cables sueltos y facilitaría la fabricación de las diez estaciones idénticas.
+
+Antes de fabricar la PCB: falta definir los cuatro GPIO de selección MENB, las resistencias pull-up del bus I²C, el circuito de referencia analógica, el desacoplamiento y la polarización de las celdas. También hay que comprobar la capacidad de alimentación de 3,3 V y mantener las entradas analógicas del ADS1115 dentro de su rango permitido.
+
+Las conexiones anteriores constituyen la propuesta funcional del circuito, no un diseño eléctrico validado listo para fabricar.
 <svg font-family="-apple-system-body, ui-sans-serif, -apple-system, system-ui, &quot;Segoe UI&quot;, Helvetica, &quot;Apple Color Emoji&quot;, Arial, sans-serif, &quot;Segoe UI Emoji&quot;, &quot;Segoe UI Symbol&quot;" font-weight="400" data-d-component="svg" fill="currentColor" style="color:rgb(13, 13, 13)" viewBox="0 0 340 350" width="100%" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="solar" width="25" height="19" patternUnits="userSpaceOnUse"><rect width="25" height="19" fill="#204975" stroke="#90b5d6" stroke-width="1"/></pattern></defs><rect x="163" y="58" width="13" height="274" rx="2" fill="#94a3b8"/><path d="M66 70 L243 23 L277 64 L99 111 Z" fill="url(#solar)" stroke="#94a3b8" stroke-width="4"/><text x="169" y="14" font-size="12" fill="currentColor" text-anchor="middle">Panel solar 100 W</text><rect x="84" y="126" width="169" height="119" rx="5" fill="#dbe4eb" stroke="#64748b" stroke-width="2"/><path d="M72 126 L168 108 L265 126 L265 135 L72 135 Z" fill="#94a3b8" stroke="#64748b"/><rect x="96" y="143" width="145" height="90" rx="4" fill="#edf2f6" stroke="#64748b"/><text x="168" y="161" font-size="12" fill="#26384a" font-weight="bold" text-anchor="middle">Caja IP66 cerrada</text><text x="168" y="179" font-size="11" fill="#26384a" text-anchor="middle">ESP32-C6 · MPPT</text><text x="168" y="195" font-size="11" fill="#26384a" text-anchor="middle">Batería · protecciones</text><text x="168" y="211" font-size="11" fill="#26384a" text-anchor="middle">PCB · ADC</text><rect x="114" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="142" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="195" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="220" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="85" y="270" width="164" height="47" rx="5" fill="#e2ece7" stroke="#559477"/><path d="M94 308 v5" stroke="#559477" stroke-width="2"/><path d="M107 308 v5" stroke="#559477" stroke-width="2"/><path d="M120 308 v5" stroke="#559477" stroke-width="2"/><path d="M133 308 v5" stroke="#559477" stroke-width="2"/><path d="M146 308 v5" stroke="#559477" stroke-width="2"/><path d="M159 308 v5" stroke="#559477" stroke-width="2"/><path d="M172 308 v5" stroke="#559477" stroke-width="2"/><path d="M185 308 v5" stroke="#559477" stroke-width="2"/><path d="M198 308 v5" stroke="#559477" stroke-width="2"/><path d="M211 308 v5" stroke="#559477" stroke-width="2"/><path d="M224 308 v5" stroke="#559477" stroke-width="2"/><path d="M237 308 v5" stroke="#559477" stroke-width="2"/><text x="167" y="286" font-size="11" fill="#265c45" font-weight="bold" text-anchor="middle">Módulo ventilado</text><text x="167" y="300" font-size="10" fill="#265c45" text-anchor="middle">SEN55 · SCD41 · SPEC</text><path d="M252 200 H295 V232" fill="none" stroke="#94a3b8" stroke-width="5"/><path d="M274 232 L285 225 H305 L316 232 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 241 L285 234 H305 L316 241 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 250 L285 243 H305 L316 250 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 259 L285 252 H305 L316 259 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 268 L285 261 H305 L316 268 Z" fill="#f3f4f6" stroke="#94a3b8"/><text x="295" y="286" font-size="10" fill="currentColor" text-anchor="middle">BME280</text><path d="M107 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M153 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M214 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/></svg>
 Licencia del código: [MIT](LICENSE).
