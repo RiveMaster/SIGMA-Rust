@@ -1,4 +1,5 @@
-<img width="146" height="150" alt="sa" src="https://github.com/user-attachments/assets/2903df01-43a8-4d07-996a-c86d7af983f1" />
+<img width="730" height="750" alt="sa" src="https://github.com/user-attachments/assets/2903df01-43a8-4d07-996a-c86d7af983f1" />
+
 # SIGMA · Calidad del aire en colegios
 
 SIGMA es una propuesta para medir la calidad del aire exterior en **10 colegios de Logroño**. Cada estación tendrá sus propios sensores, energía solar y conexión Wi-Fi. Los datos se enviarán cada minuto a un servidor municipal.
