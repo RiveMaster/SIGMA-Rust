@@ -1,4 +1,5 @@
 <img width="730" height="750" alt="sa" src="https://github.com/user-attachments/assets/2903df01-43a8-4d07-996a-c86d7af983f1" />
+<img width="1752" height="897" alt="da" src="https://github.com/user-attachments/assets/51b7d57d-88b7-46a4-9e41-6c980c19e710" />
 
 # SIGMA · Calidad del aire en colegios
 
