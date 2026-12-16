@@ -122,7 +122,7 @@ Todas las estaciones tendrán las mismas variables, pero **cada una medirá sus 
 
 ## 4. Cómo funciona
 
-Arquitectura objetivo. El código de referencia en master sigue utilizando HTTPS POST; la evolución MQTT se explica a continuación.
+Arquitectura objetivo. `mqtt-hibrido` reúne el servidor Rust con su API HTTP y el transporte MQTT experimental para nodos Linux. El firmware ESP32-C6 sigue pendiente.
 
 ```text
 Sensores → ESP32-C6 (Rust, pendiente) → Wi-Fi / MQTT con TLS (propuesto)
@@ -164,7 +164,7 @@ Al principio se eligió HTTPS POST porque diez envíos por minuto son una carga 
 | Método | Uso en SIGMA | Motivo |
 |---|---|---|
 | MQTT sobre TLS (habitualmente 8883) | Mediciones, estado y avisos individuales | Publicación/suscripción bidireccional, mensajes pequeños, reconexión y canales independientes por nodo. QoS 1 permite reintentos, aunque puede duplicar mensajes. |
-| HTTPS POST | API de recepción original y compatibilidad | Peticiones sencillas, autenticadas y fáciles de depurar. En la rama experimental, el puente llama a la API mediante HTTP **solo en localhost**, no por Internet. |
+| HTTPS POST | API de recepción original y compatibilidad | Peticiones sencillas, autenticadas y fáciles de depurar. El puente MQTT experimental llama a la API mediante HTTP **solo en localhost**, no por Internet. |
 | HTTPS GET | Panel web y futura descarga de archivos de actualización | Compatible con navegadores y descargas de archivos; permite verificar certificados, tamaño, hash y, para firmware, firma digital. La descarga e instalación OTA aún no están implementadas. |
 | Mosquitto | Broker MQTT en el servidor municipal | Software abierto que distribuye mensajes entre nodos, administrador y puente. Evita desarrollar un broker propio. |
 | Wi-Fi | Conexión de las estaciones a la red del colegio | Aprovecha infraestructura existente si hay cobertura y autorización, sin contratar diez líneas móviles. | 
@@ -183,7 +183,7 @@ flowchart LR
 
 Ejemplo de canales MQTT para SIGMA-04: `sigma/real/SIGMA-04/mediciones`, `estado`, `comandos`, `ack` y `recibido` (cada sufijo bajo el mismo prefijo). Cada estación tiene credenciales y permisos propios. El modo demo utiliza `sigma/demo/...`.
 
-- **Fiabilidad:** no basta el PUBACK de MQTT: el nodo conserva la muestra local hasta recibir un ACK de aplicación después de que la API confirme el almacenamiento. La clave nodo + fecha evita duplicados; la rama experimental mantiene esta lógica.
+- **Fiabilidad:** no basta el PUBACK de MQTT: el nodo conserva la muestra local hasta recibir un ACK de aplicación después de que la API confirme el almacenamiento. La clave nodo + fecha evita duplicados; el transporte MQTT experimental mantiene esta lógica.
 - **Seguridad:** TLS, certificado verificado, credenciales distintas y reglas ACL por nodo. MQTT no es cifrado por sí solo. La demo usa un broker local sin TLS exclusivamente para pruebas.
 - **Actualización remota:** MQTT notifica a qué nodo va el archivo; el mecanismo experimental valida y guarda el aviso, no ejecuta órdenes arbitrarias. HTTPS para descargar y verificar firmware firmado es un objetivo pendiente, así como la instalación segura, protección contra versiones antiguas y recuperación ante fallos.
 - **Alternativas:** WebSocket mantiene un canal bidireccional pero obliga a diseñar más lógica de distribución; TCP/UDP directos requieren más trabajo de protocolo y seguridad (UDP no garantiza entrega); CoAP puede ahorrar recursos, pero integra peor con la infraestructura web prevista. MQTT introduce un broker, más configuración y un punto adicional de fallo. La ventaja energética frente a HTTPS debe medirse, no darse por demostrada.
@@ -220,7 +220,7 @@ Ejemplo de canales MQTT para SIGMA-04: `sigma/real/SIGMA-04/mediciones`, `estado
 
 La calibración, instalación y reserva de imprevistos son necesarias para que el proyecto sea utilizable y mantenible, no solo para comprar sensores. Los 11.260,51 € siguen siendo una estimación; no son una oferta cerrada.
 
-**Estado de esta rama (`master`):** el código v0.4 utiliza HTTPS POST para las mediciones. La arquitectura híbrida se desarrolla en la [rama mqtt-hibrido](https://github.com/RiveMaster/SIGMA-Rust/tree/mqtt-hibrido); aún no está integrada en master.
+**Estado del código (`mqtt-hibrido`):** conserva la API de recepción HTTPS POST y añade el puente MQTT experimental y la demo local. El cambio automático de MQTT a HTTPS directo, el firmware ESP32-C6 y las actualizaciones OTA completas están pendientes de implementación o validación.
 
 ## Montaje visual de una estación Pro
 
@@ -256,14 +256,14 @@ Las señales I²C deben respetar lógica de 3,3 V. No alimentar todos los sensor
 
 ## 5. Probar el código actual en Ubuntu Server 26.04
 
-No necesitas sensores para ejecutar la simulación.
+No necesitas sensores para ejecutar la simulación MQTT. La demo crea un broker aislado en localhost, un puente Python, el servidor Rust y diez nodos simulados; no es una instalación de producción.
 
 **Instala Git y las dependencias:**
 
 ```bash
 sudo apt update
-sudo apt install -y git build-essential pkg-config curl python3 nodejs ca-certificates
-git clone https://github.com/RiveMaster/SIGMA-Rust.git
+sudo apt install -y git build-essential pkg-config curl python3 nodejs ca-certificates mosquitto mosquitto-clients
+git clone --branch mqtt-hibrido https://github.com/RiveMaster/SIGMA-Rust.git
 cd SIGMA-Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
@@ -287,7 +287,9 @@ ssh -L 8080:127.0.0.1:8080 usuario@IP_SERVIDOR
 Usa Ctrl+C para detener la demo. Para actualizar el repositorio:
 
 ```bash
-git pull --ff-only origin master
+git fetch origin
+git switch mqtt-hibrido
+git pull --ff-only origin mqtt-hibrido
 cargo build --release
 ```
 
