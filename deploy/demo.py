@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -57,16 +58,45 @@ def wait_for_complete(processes, started, timeout=120):
     raise RuntimeError(f"No se recibieron todas las mediciones nuevas: {detail}")
 
 
+def wait_broker(process, port, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"Mosquitto terminó (código {process.returncode}). "
+                "Consulta su mensaje anterior. Si indica 'Unable to open config file', "
+                "revisa el bloqueo AppArmor y la solución de la sección 5 del README."
+            )
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                pass
+            if process.poll() is None:
+                return
+        except OSError:
+            time.sleep(0.25)
+    raise RuntimeError("Mosquitto no abrió el puerto local; consulta su registro.")
+
+
 def main():
+    if os.geteuid() == 0:
+        raise RuntimeError("Ejecuta la demo con tu usuario habitual, sin sudo.")
     os.chdir(Path(__file__).resolve().parents[1])
     tokens = json.loads(Path("tokens.json").read_text())
     ps = []
-    with tempfile.TemporaryDirectory(prefix="sigma-mqtt-") as directory:
+    with tempfile.TemporaryDirectory(prefix="sigma-mqtt-", dir="/tmp") as directory:
         try:
             # El instalador crea su propio directorio privado.
             conf = Path(directory) / "broker"
             passwords = mqtt.setup(conf, True, 18883)
-            ps.append(subprocess.Popen(["mosquitto", "-c", str(conf / "mosquitto.conf")]))
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    probe.bind(("127.0.0.1", 18883))
+                except OSError as exc:
+                    raise RuntimeError("Puerto MQTT local 18883 ocupado o no disponible.") from exc
+            broker = subprocess.Popen(["mosquitto", "-c", str(conf / "mosquitto.conf")])
+            ps.append(broker)
+            wait_broker(broker, 18883)
             ps.append(subprocess.Popen(["target/release/servidor", "--simular"],
                                        env={**os.environ, "SIGMA_TOKENS": "tokens.json"}))
             for _ in range(30):
@@ -110,4 +140,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as exc:
+        sys.exit(f"Error SIGMA: {exc}")
