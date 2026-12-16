@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIGMA · Estación en 3D</title>
+<meta name="claude:search" content="Visor 3D interactivo de una estación de medición de calidad del aire: mástil, panel solar, armario estanco, compartimento ventilado de sensores y garita meteorológica. Se puede girar, abrir el armario, ver el despiece y la vista de rayos X, y pulsar cada componente para ver su función y su precio. Es como un modelo CAD o un configurador de producto.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F3F6F3,#0B1F24);--panel:light-dark(#FBFCFA,#12313A);--ink:light-dark(#0F2A30,#E8F0EC);--soft:light-dark(#46595E,#A9C4BD);--line:light-dark(#D3DFDA,#24505A);--green:#1F9E7A;--mint:#4FD1A5;--amber:#F2A33A;--stage:light-dark(linear-gradient(#E4EEEA,#F3F6F3),linear-gradient(#0F2A30,#081A1E))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:'Space Grotesk',Verdana,sans-serif;line-height:1.05;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:100vh}
+.stage{position:relative;background:var(--stage);min-height:560px;overflow:hidden}
+.stage canvas{display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
+.status{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:15px}
+.views{position:absolute;left:16px;right:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:8px}
+.views button{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:10px 16px;min-height:44px;font-size:14px;font-weight:600}
+.views button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.brand{position:absolute;left:20px;top:18px;pointer-events:none}
+.brand h1{font-size:clamp(32px,4vw,52px)}
+.brand p{margin:6px 0 0;color:var(--soft);font-size:15px;max-width:34ch}
+.pins{position:absolute;inset:0;pointer-events:none}
+.pin{position:absolute;pointer-events:auto;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;border:2px solid #0F2A30;background:var(--amber);color:#0F2A30;font:700 14px 'Space Grotesk',sans-serif;display:grid;place-items:center;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.pin.sel{background:var(--mint)}
+.dim{position:absolute;pointer-events:none;transform:translate(-100%,-50%);font-size:13px;font-weight:600;color:var(--green);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;white-space:nowrap}
+.hint{position:absolute;right:16px;top:18px;font-size:13px;color:var(--soft);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+@media(max-width:900px){.app{grid-template-columns:1fr}.stage{height:72vh;min-height:480px}.hint{display:none}.brand p{display:none}}
+</style>
+<div class="app">
+<section class="stage" id="stage" aria-label="Modelo 3D de la estación SIGMA">
+<div class="status" id="status">Cargando el modelo 3D…</div>
+<div class="pins" id="pins"></div>
+<div class="brand"><h1>SIGMA</h1><p>Estación Pro de calidad del aire · modelo 3D conceptual</p></div>
+<div class="hint">Arrastra para girar · rueda o pellizco para zoom</div>
+<div class="views" id="views"></div>
+</section>
+
+<style>
+aside{background:var(--panel);border-left:1px solid var(--line);padding:24px;display:flex;flex-direction:column;gap:22px}
+aside h2{font-size:22px}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.modes button{display:flex;align-items:center;gap:10px;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:transparent;text-align:start;font-size:14px;font-weight:600}
+.modes button i{width:18px;height:18px;border-radius:5px;border:2px solid var(--soft);flex:none}
+.modes button[aria-pressed=true]{border-color:var(--green)}
+.modes button[aria-pressed=true] i{background:var(--green);border-color:var(--green)}
+.info{background:var(--bg);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px;border-top:6px solid var(--green)}
+.info h3{font-size:22px}
+.info .role{margin:0;color:var(--soft);font-size:15px}
+.info dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px}
+.info dt{color:var(--soft)}.info dd{margin:0;font-weight:600}
+.price{font:700 28px 'Space Grotesk',sans-serif;color:var(--green)}
+.list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.list button{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 14px;min-height:48px;background:transparent;border:0;border-top:1px solid var(--line);text-align:start;font-size:14px}
+.list button:first-child{border-top:0}
+.list button b{width:26px;height:26px;border-radius:50%;background:var(--amber);color:#0F2A30;display:grid;place-items:center;font:700 13px 'Space Grotesk',sans-serif}
+.list button.sel{background:var(--bg)}
+.list button.sel b{background:var(--mint)}
+.list span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
+.total{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--soft)}
+.total strong{font:700 24px 'Space Grotesk',sans-serif;color:var(--ink)}
+.note{font-size:13px;color:var(--soft);margin:0}
+</style>
+<aside>
+<div class="modes" id="modes">
+<button data-m="door" aria-pressed="false"><i></i>Abrir armario</button>
+<button data-m="explode" aria-pressed="false"><i></i>Despiece</button>
+<button data-m="xray" aria-pressed="false"><i></i>Rayos X</button>
+<button data-m="air" aria-pressed="true"><i></i>Flujo de aire</button>
+<button data-m="labels" aria-pressed="true"><i></i>Etiquetas</button>
+<button data-m="spin" aria-pressed="false"><i></i>Girar solo</button>
+</div>
+<div class="info" id="info" aria-live="polite"></div>
+<div>
+<h2 style="margin-bottom:10px">Componentes</h2>
+<div class="list" id="list"></div>
+</div>
+<div class="total"><span>Coste de una estación Pro (IVA incl.)</span><strong>707,44 €</strong></div>
+<p class="note">Modelo conceptual a escala aproximada, hecho a partir de la memoria técnica y el repositorio. No es un plano de fabricación: la PCB, el cableado y las protecciones están pendientes de validar.</p>
+</aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const PARTS=[
+ {id:'panel',n:'Panel solar 100 W',role:'Genera la energía de la estación; inclinado 45° y orientado al sur.',spec:[['Tipo','Monocristalino'],['Tamaño aprox.','1010 × 670 mm'],['Regulación','MPPT 75/15']],price:59.90},
+ {id:'armario',n:'Armario estanco IP65',role:'Caja Fematel de ABS que protege la electrónica de lluvia y polvo, con tejadillo y prensaestopas.',spec:[['Medidas','400 × 300 × 200 mm'],['Material','ABS industrial'],['Entradas','4 prensaestopas']],price:63.16},
+ {id:'bateria',n:'Batería LiFePO4 30 Ah',role:'Guarda la energía para la noche y los días nublados.',spec:[['Tensión','12,8 V'],['Energía','384 Wh'],['Autonomía teórica','≈ 3,2 días sin sol a 4 W']],price:99.99},
+ {id:'mppt',n:'Victron SmartSolar MPPT 75/15',role:'Regula la carga del panel a la batería aprovechando al máximo el sol.',spec:[['Entrada FV','hasta 75 V'],['Corriente','15 A'],['Batería','perfil LiFePO4']],price:57.60},
+ {id:'pcb',n:'PCB con ESP32‑C6',role:'El cerebro: lee los sensores por I²C y envía una muestra por minuto por Wi‑Fi.',spec:[['MCU','Olimex ESP32‑C6 (Rust)'],['Gases','4 × LMP91000'],['ADC','ADS1115 · 16 bits'],['Bus','I²C · GPIO6/GPIO7']],price:117.17},
+ {id:'dcdc',n:'DC/DC 5 V y fusibles',role:'Baja los 12,8 V de la batería a 5 V para la electrónica y protege cada línea.',spec:[['Salida','5 V · 3 A'],['Protección','fusibles por línea']],price:9.61},
+ {id:'muestreo',n:'Compartimento de muestreo',role:'Caja ventilada con lamas donde el aire exterior llega a los sensores, protegida de la lluvia.',spec:[['Partículas','SEN55 · PM2.5/PM10, COV, NOx'],['CO₂','SCD41 (NDIR)'],['Gases','SPEC NO₂ · O₃ · SO₂ · CO'],['Altura','≈ 1,5 m']],price:171.05},
+ {id:'garita',n:'Garita TFA + BME280',role:'Platos que dan sombra al sensor meteorológico para que el sol no falsee la temperatura.',spec:[['Sensor','Bosch BME280'],['Mide','°C · % HR · hPa'],['Dirección I²C','0x77']],price:16.06,pnote:'BME280; la garita va en el lote de montaje'},
+ {id:'mastil',n:'Mástil, soportes y cables',role:'Sujeta todo a la altura de muestreo y lleva el cable del panel; incluye abrazaderas y garita.',spec:[['Montaje','mástil galvanizado anclado'],['Lote','soportes, cables, garita, protecciones']],price:112.90,pnote:'estimación del lote'}
+];
+const eur=v=>v.toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const $=s=>document.querySelector(s);
+const list=$('#list'),info=$('#info'),pinsEl=$('#pins'),stage=$('#stage');
+list.innerHTML=PARTS.map((p,i)=>`<button data-id="${p.id}"><b>${i+1}</b><span>${p.n}</span><span>${eur(p.price)}</span></button>`).join('');
+const VIEWS=[['general','Vista general'],['panel','Panel'],['armario','Armario'],['muestreo','Sensores'],['garita','Garita']];
+$('#views').innerHTML=VIEWS.map(v=>`<button data-v="${v[0]}">${v[1]}</button>`).join('');
+
+if(!window.THREE){$('#status').textContent='No se pudo cargar la librería 3D. Recarga la página.';}
+else{
+const T=THREE,PI=Math.PI;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+renderer.outputEncoding=T.sRGBEncoding;
+stage.prepend(renderer.domElement);
+const scene=new T.Scene();
+const camera=new T.PerspectiveCamera(35,1,0.01,60);
+camera.position.set(3.1,2.6,3.7);
+const controls=new T.OrbitControls(camera,renderer.domElement);
+controls.target.set(0,1.75,0.1);controls.enableDamping=true;controls.minDistance=0.25;controls.maxDistance=7;controls.maxPolarAngle=1.53;controls.autoRotateSpeed=0.8;
+const hemi=new T.HemisphereLight(0xffffff,0x40504c,0.75);scene.add(hemi);
+const sun=new T.DirectionalLight(0xffffff,0.95);sun.position.set(2.5,5,4);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-2,right:2,top:3.5,bottom:-1,near:1,far:12});sun.shadow.bias=-0.0004;scene.add(sun);
+scene.add(new T.DirectionalLight(0xbfe6da,0.3).translateX(-3).translateY(2).translateZ(-2));
+
+const M=(c,o={})=>new T.MeshStandardMaterial(Object.assign({color:c,roughness:0.6,metalness:0.05},o));
+const metal=M(0xA3AFB1,{metalness:0.6,roughness:0.35});
+const shell=M(0xE4EAE7,{roughness:0.5});
+const louv=M(0xDCEEE6,{roughness:0.55});
+const plate=M(0xF6F7F3,{roughness:0.7});
+const XR=[shell,louv,plate];
+const meshOf=(g,m,x=0,y=0,z=0,p)=>{const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;if(p)p.add(o);return o};
+const box=(w,h,d,m,x,y,z,p)=>meshOf(new T.BoxGeometry(w,h,d),m,x,y,z,p);
+const cyl=(rt,rb,h,m,x,y,z,p,s=24)=>meshOf(new T.CylinderGeometry(rt,rb,h,s),m,x,y,z,p);
+const reg={};const tag=(id,o)=>{o.traverse(c=>{if(c.isMesh){c.userData.part=id;(reg[id]=reg[id]||[]).push(c)}})};
+const EX=[];const exp=(g,v)=>EX.push({g,b:g.position.clone(),o:new T.Vector3(...v)});
+const tube=(pts,col,r=0.0035,p=scene)=>{const c=new T.CatmullRomCurve3(pts.map(a=>new T.Vector3(...a)));return meshOf(new T.TubeGeometry(c,48,r,8),M(col,{roughness:0.5}),0,0,0,p)};
+
+// suelo
+const ground=new T.Mesh(new T.CircleGeometry(3.2,64),M(0xC9D3CF,{roughness:0.95}));ground.rotation.x=-PI/2;ground.receiveShadow=true;scene.add(ground);
+
+// mástil
+const mast=new T.Group();scene.add(mast);
+box(0.42,0.08,0.42,M(0xB9BDB8,{roughness:0.9}),0,0.04,0,mast);
+cyl(0.024,0.024,2.56,metal,0,1.28,0,mast);
+cyl(0.03,0.03,0.012,metal,0,2.565,0,mast);
+box(0.04,0.16,0.04,metal,0,2.62,0.0,mast);
+[1.70,1.86,2.04].forEach(y=>{const t=new T.Mesh(new T.TorusGeometry(0.028,0.006,8,24),metal);t.rotation.x=PI/2;t.position.y=y;mast.add(t);box(0.05,0.03,0.05,metal,0,y,0.045,mast)});
+const panelCable=tube([[0.03,1.70,0.05],[0.03,1.66,0.03],[0.03,2.0,0.03],[0.03,2.45,0.03],[0.03,2.6,0.04]],0x1A1A1A,0.004);
+tag('mastil',mast);tag('mastil',panelCable);
+
+// armario
+const A=new T.Group();A.position.set(0,1.92,0.14);scene.add(A);
+const th=0.007,W=0.30,H=0.40,D=0.20;
+const shellG=new T.Group();A.add(shellG);
+box(W,H,th,shell,0,0,-D/2+th/2,shellG);
+box(th,H,D,shell,-W/2+th/2,0,0,shellG);box(th,H,D,shell,W/2-th/2,0,0,shellG);
+box(W,th,D,shell,0,H/2-th/2,0,shellG);box(W,th,D,shell,0,-H/2+th/2,0,shellG);
+const glands=[];[-0.09,-0.03,0.03,0.09].forEach(x=>{glands.push(cyl(0.008,0.01,0.025,M(0x22272A),x,-H/2-0.012,0,shellG,16))});
+const roof=new T.Group();A.add(roof);
+const rf=box(0.38,0.008,0.28,metal,0,0,0,roof);rf.rotation.x=0.16;roof.position.set(0,H/2+0.03,0.02);
+box(0.02,0.03,0.02,metal,-0.12,-0.015,-0.06,roof);box(0.02,0.03,0.02,metal,0.12,-0.015,-0.06,roof);
+const doorP=new T.Group();doorP.position.set(-W/2,0,D/2);A.add(doorP);
+const door=box(W,H,0.012,shell,W/2,0,0.006,doorP);
+box(0.012,0.06,0.016,M(0x22272A),W-0.03,0,0.018,doorP);
+const cv=document.createElement('canvas');cv.width=512;cv.height=128;const cx=cv.getContext('2d');
+cx.fillStyle='#0F2A30';cx.fillRect(0,0,512,128);cx.fillStyle='#4FD1A5';cx.fillRect(0,0,14,128);
+cx.fillStyle='#F3F6F3';cx.font='700 64px "Space Grotesk",Verdana,sans-serif';cx.textBaseline='middle';cx.fillText('SIGMA',44,58);
+cx.fillStyle='#A9C4BD';cx.font='600 26px Inter,Arial,sans-serif';cx.fillText('Calidad del aire · IP65',290,62);
+const lt=new T.CanvasTexture(cv);lt.encoding=T.sRGBEncoding;
+const lab=new T.Mesh(new T.PlaneGeometry(0.2,0.05),new T.MeshStandardMaterial({map:lt,roughness:0.6}));lab.position.set(W/2,0.13,0.0125);doorP.add(lab);
+tag('armario',shellG);tag('armario',roof);tag('armario',doorP);
+
+// interior
+const back=box(0.27,0.37,0.004,M(0xC5CCC8,{metalness:0.4,roughness:0.4}),0,0,-D/2+0.01,A);tag('armario',back);
+const bat=new T.Group();bat.position.set(-0.04,-0.10,-0.02);A.add(bat);
+box(0.197,0.168,0.131,M(0x262B2E,{roughness:0.45}),0,0,0,bat);
+box(0.197,0.03,0.132,M(0x1F9E7A),0,0.03,0,bat);
+cyl(0.007,0.007,0.014,M(0xC0392B),-0.06,0.091,0.02,bat,12);cyl(0.007,0.007,0.014,M(0x1A1A1A),0.06,0.091,0.02,bat,12);
+tag('bateria',bat);exp(bat,[-0.08,-0.06,0.42]);
+const mp=new T.Group();mp.position.set(-0.075,0.105,-0.07);A.add(mp);
+box(0.10,0.113,0.04,M(0x1F5FA8,{roughness:0.4}),0,0,0,mp);
+for(let i=0;i<5;i++)box(0.004,0.09,0.012,M(0x174A85),-0.036+i*0.018,0,0.025,mp);
+box(0.06,0.018,0.004,M(0xE8ECEF),0,-0.04,0.032,mp);
+tag('mppt',mp);exp(mp,[-0.16,0.12,0.46]);
+const pcb=new T.Group();pcb.position.set(0.072,0.11,-0.08);A.add(pcb);
+box(0.12,0.10,0.0025,M(0x1E7A55,{roughness:0.5}),0,0,0,pcb);
+box(0.026,0.05,0.004,M(0x1A1D1F),-0.035,0.015,0.003,pcb);box(0.018,0.02,0.002,M(0xC9CED1,{metalness:0.7,roughness:0.3}),-0.035,0.028,0.006,pcb);
+for(let i=0;i<4;i++)box(0.012,0.012,0.003,M(0x111111),0.0+i*0.016,0.03,0.003,pcb);
+box(0.028,0.018,0.003,M(0x2756A8),0.03,-0.015,0.003,pcb);
+for(let i=0;i<6;i++)box(0.006,0.01,0.008,M(0xF2F2F2),-0.045+i*0.009,-0.04,0.005,pcb);
+tag('pcb',pcb);exp(pcb,[0.16,0.14,0.46]);
+const dc=new T.Group();dc.position.set(0.08,-0.005,-0.08);A.add(dc);
+box(0.10,0.008,0.012,metal,0,-0.03,0,dc);
+[[0xF2C94C,-0.03],[0xF2C94C,-0.01],[0xC0392B,0.01],[0x2F80ED,0.03]].forEach(([c,x])=>box(0.016,0.035,0.03,M(c),x,-0.008,0.012,dc));
+box(0.05,0.025,0.03,M(0x3B4A55),0,0.035,0.012,dc);
+for(let i=0;i<4;i++)box(0.003,0.012,0.03,M(0x8C989E,{metalness:0.5}),-0.018+i*0.012,0.053,0.012,dc);
+tag('dcdc',dc);exp(dc,[0.18,-0.04,0.42]);
+const wires=new T.Group();A.add(wires);
+tube([[-0.1,-0.01,0.0],[-0.08,0.02,-0.02],[-0.075,0.045,-0.05]],0xC0392B,0.003,wires);
+tube([[0.02,-0.01,0.0],[0.03,0.02,-0.04],[0.05,-0.01,-0.07]],0x1A1A1A,0.003,wires);
+tube([[-0.04,0.06,-0.05],[0.0,0.08,-0.06],[0.03,0.08,-0.07]],0xC0392B,0.0025,wires);
+tube([[0.08,0.02,-0.07],[0.09,0.05,-0.075],[0.09,0.07,-0.078]],0xC0392B,0.0025,wires);
+tube([[0.03,-0.19,0],[0.04,-0.14,-0.04],[0.06,-0.04,-0.07]],0x2A2A2A,0.0025,wires);
+tube([[-0.09,-0.19,0],[-0.11,-0.12,-0.05],[-0.1,0.05,-0.075]],0x1A1A1A,0.003,wires);
+tag('dcdc',wires);
+
+// compartimento de muestreo
+const S=new T.Group();S.position.set(0,1.58,0.14);scene.add(S);
+const SH=0.16,sw=0.30,sd=0.20;
+const sCase=new T.Group();S.add(sCase);
+box(sw+0.02,0.008,sd+0.02,louv,0,SH/2,0,sCase);box(sw,SH,0.006,louv,0,0,-sd/2,sCase);
+const post=M(0x1F9E7A,{roughness:0.5});
+[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([a,b])=>box(0.012,SH,0.012,post,a*(sw/2-0.006),0,b*(sd/2-0.006),sCase));
+for(let i=0;i<6;i++){const y=-SH/2+0.018+i*0.024;
+ const f=box(sw-0.02,0.005,0.032,louv,0,y,sd/2-0.01,sCase);f.rotation.x=0.65;
+ [-1,1].forEach(s=>{const l=box(0.032,0.005,sd-0.02,louv,s*(sw/2-0.01),y,0,sCase);l.rotation.z=-s*0.65})}
+for(let i=0;i<9;i++)box(0.006,0.004,sd-0.02,post,-0.12+i*0.03,-SH/2,0,sCase);
+const sens=new T.Group();S.add(sens);
+const sen=new T.Group();sen.position.set(-0.07,0.0,-0.02);sens.add(sen);box(0.05,0.05,0.016,M(0x9AA8B2,{metalness:0.5,roughness:0.35}),0,0,0,sen);cyl(0.008,0.008,0.004,M(0x1A1A1A),0.0,0.0,0.009,sen,16).rotation.x=PI/2;
+const scd=new T.Group();scd.position.set(0.0,0.035,-0.06);sens.add(scd);box(0.03,0.025,0.003,M(0x1E2E5E),0,0,0,scd);box(0.012,0.012,0.007,M(0xC9CED1,{metalness:0.7}),0,0,0.004,scd);
+const spec=new T.Group();spec.position.set(0.075,-0.01,-0.04);sens.add(spec);box(0.09,0.06,0.003,M(0x1E7A55),0,0,0,spec);
+[0x0F2A30,0xF2A33A,0x1F9E7A,0xC0392B].forEach((c,i)=>{box(0.02,0.02,0.004,M(0xF4F4F0),-0.03+i*0.02,0,0.004,spec);box(0.008,0.008,0.002,M(c),-0.03+i*0.02,0,0.007,spec)});
+tag('muestreo',sCase);tag('muestreo',sens);exp(S,[0,-0.28,0.12]);exp(sens,[0,0,0.3]);
+const sCab=new T.Group();scene.add(sCab);
+tube([[-0.09,1.693,0.14],[-0.09,1.676,0.14],[-0.07,1.664,0.12]],0x2A2A2A,0.003,sCab);
+tube([[0.03,1.693,0.14],[0.03,1.676,0.14],[0.05,1.664,0.12]],0x2A2A2A,0.003,sCab);
+tag('muestreo',sCab);
+
+// garita
+const G=new T.Group();G.position.set(0.42,1.86,0);scene.add(G);
+const arm=new T.Group();scene.add(arm);
+const ab=cyl(0.01,0.01,0.40,metal,0.2,1.965,0,arm,12);ab.rotation.z=PI/2;
+cyl(0.006,0.006,0.03,metal,0.42,1.95,0,arm,12);
+const gp=new T.Group();G.add(gp);
+cyl(0.004,0.004,0.17,metal,0,-0.03,0,gp,10);
+for(let i=0;i<7;i++)cyl(0.05,0.075,0.012,plate,0,0.06-i*0.024,0,gp,32);
+cyl(0.05,0.075,0.018,plate,0,0.084,0,gp,32);
+const bme=new T.Group();bme.position.set(0,-0.02,0);G.add(bme);box(0.019,0.004,0.018,M(0x5B3A8C),0,0,0,bme);
+tag('garita',gp);tag('garita',bme);tag('mastil',arm);exp(G,[0.32,0,0]);exp(arm,[0,0,0]);
+
+// panel solar
+const P=new T.Group();P.position.set(0,2.66,0.08);P.rotation.x=-PI/4;scene.add(P);
+box(1.01,0.67,0.035,M(0xB9C3C8,{metalness:0.7,roughness:0.3}),0,0,0,P);
+box(0.975,0.635,0.004,M(0x1B3A63,{metalness:0.35,roughness:0.25}),0,0,0.018,P);
+const gl=M(0x8FB1D0,{metalness:0.2,roughness:0.4});
+for(let i=1;i<6;i++)box(0.003,0.635,0.002,gl,-0.4875+i*0.1625,0,0.021,P);
+for(let i=1;i<3;i++)box(0.975,0.003,0.002,gl,0,-0.3175+i*0.2117,0.021,P);
+box(0.1,0.07,0.02,M(0x22272A),0,-0.1,-0.028,P);
+box(0.06,0.5,0.03,metal,0,0,-0.035,P);box(0.6,0.04,0.03,metal,0,0.05,-0.035,P);
+tag('panel',P);exp(P,[0,0.5,-0.08]);exp(roof,[0,0.22,0.06]);
+
+// flujo de aire
+const N=140,ap=new Float32Array(N*3),spd=new Float32Array(N);
+const resetP=(i,y)=>{ap[i*3]=(Math.random()-0.5)*0.26;ap[i*3+1]=y??1.2+Math.random()*0.42;ap[i*3+2]=0.14+(Math.random()-0.5)*0.18;spd[i]=0.08+Math.random()*0.08};
+for(let i=0;i<N;i++)resetP(i);
+const ag=new T.BufferGeometry();ag.setAttribute('position',new T.BufferAttribute(ap,3));
+const air=new T.Points(ag,new T.PointsMaterial({color:0x4FD1A5,size:0.008,transparent:true,opacity:0.85,depthWrite:false}));scene.add(air);
+
+// cota 1,5 m
+const dm=new T.LineBasicMaterial({color:0x1F9E7A});
+const dl=[[-0.36,0,0.34,-0.36,1.5,0.34],[-0.40,0,0.34,-0.32,0,0.34],[-0.40,1.5,0.34,-0.18,1.5,0.34]];
+dl.forEach(a=>{const g=new T.BufferGeometry().setFromPoints([new T.Vector3(a[0],a[1],a[2]),new T.Vector3(a[3],a[4],a[5])]);scene.add(new T.Line(g,dm))});
+const dimEl=document.createElement('div');dimEl.className='dim';dimEl.textContent='≈ 1,5 m toma de aire';pinsEl.appendChild(dimEl);const dimP=new T.Vector3(-0.38,0.85,0.34);
+
+// anclas de las etiquetas
+const ANCH={panel:[0.3,2.76,0.01],armario:[0.15,2.05,0.25],bateria:[-0.04,1.82,0.12],mppt:[-0.075,2.03,0.09],pcb:[0.072,2.03,0.08],dcdc:[0.08,1.92,0.08],muestreo:[0.15,1.58,0.25],garita:[0.5,1.88,0],mastil:[0.03,1.0,0.03]};
+const pins={};
+PARTS.forEach((p,i)=>{const b=document.createElement('button');b.className='pin';b.textContent=i+1;b.setAttribute('aria-label',p.n);b.onclick=()=>select(p.id);pinsEl.appendChild(b);pins[p.id]={el:b,v:new T.Vector3(...ANCH[p.id])}});
+
+// estado
+const st={door:false,explode:false,xray:false,air:true,labels:true,spin:false};
+let doorT=0,exT=0,xrT=0,sel=null,fly=null;
+const inner=new Set(['bateria','mppt','pcb','dcdc']);
+const CAM={general:[[0,1.6,0.1],[3.1,2.6,3.7]],panel:[[0,2.62,0.08],[1.5,3.4,2.3]],armario:[[0,1.92,0.14],[0.6,2.1,1.05]],muestreo:[[0,1.58,0.14],[0.7,1.68,1.1]],garita:[[0.42,1.84,0],[1.1,2.05,0.9]],mastil:[[0,1.3,0],[1.8,1.5,2.4]]};
+const wp=id=>{const o=reg[id][0];const v=new T.Vector3();o.getWorldPosition(v);return v};
+function goTo(t,p){const a={t:controls.target.clone(),p:camera.position.clone()};fly={a,t:new T.Vector3(...t),p:new T.Vector3(...p),k:reduce?1:0}}
+function setMode(m,v){st[m]=v;document.querySelector(`[data-m=${m}]`).setAttribute('aria-pressed',v)}
+function select(id){
+ sel=id;const p=PARTS.find(x=>x.id===id),i=PARTS.indexOf(p);
+ Object.entries(reg).forEach(([k,ms])=>ms.forEach(m=>{if(!m.userData.em){m.userData.em=true;m.material=m.material.clone();if(XR.includes(m.material)){} }m.material.emissive&&m.material.emissive.setHex(k===id?0x1F9E7A:0);m.material.emissiveIntensity=k===id?0.18:0}));
+ info.innerHTML=`<p class="role" style="font-weight:600;color:var(--green)">Componente ${i+1} de ${PARTS.length}</p><h3>${p.n}</h3><p class="role">${p.role}</p><dl>${p.spec.map(s=>`<dt>${s[0]}</dt><dd>${s[1]}</dd>`).join('')}</dl><div class="price">${eur(p.price)}</div>${p.pnote?`<p class="note">${p.pnote}</p>`:''}`;
+ list.querySelectorAll('button').forEach(b=>b.classList.toggle('sel',b.dataset.id===id));
+ Object.entries(pins).forEach(([k,o])=>o.el.classList.toggle('sel',k===id));
+ if(inner.has(id)){setMode('door',true);const v=wp(id);const t=[A.position.x,A.position.y,A.position.z];goTo([v.x*0.6,v.y,0.12],[v.x+0.55,v.y+0.22,1.3])}
+ else if(CAM[id]){if(id==='muestreo'||id==='garita')setMode('xray',true);goTo(...CAM[id])}
+}
+// materiales clonados para los rayos X: guardar los de carcasa
+const xrMeshes=[];Object.values(reg).flat().forEach(m=>{if(XR.includes(m.material))xrMeshes.push(m)});
+xrMeshes.forEach(m=>{m.material=m.material.clone();m.userData.em=true;m.material.transparent=true});
+
+document.getElementById('modes').onclick=e=>{const b=e.target.closest('button');if(!b)return;const m=b.dataset.m;setMode(m,!st[m]);if(m==='explode'&&st.explode){setMode('door',true);goTo([0,1.85,0.2],[3.2,2.7,3.6])}};
+list.onclick=e=>{const b=e.target.closest('button');if(b)select(b.dataset.id)};
+document.getElementById('views').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.dataset.v;document.querySelectorAll('#views button').forEach(x=>x.classList.toggle('on',x===b));if(v==='general')goTo(...CAM.general);else select(v)};
+
+// clic en el modelo
+const ray=new T.Raycaster(),mv=new T.Vector2();let down=null;
+renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];setMode('spin',false)});
+renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;const r=renderer.domElement.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mv,camera);const hit=ray.intersectObjects(Object.values(reg).flat(),false).find(h=>!(st.xray&&xrMeshes.includes(h.object)));if(hit)select(hit.object.userData.part)});
+
+// tema
+const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+const theme=()=>{const d=dark();ground.material.color.setHex(d?0x16393F:0xC9D3CF);hemi.intensity=d?0.55:0.75;dm.color.setHex(d?0x4FD1A5:0x1F9E7A)};
+theme();new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',theme);
+
+const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()};
+const ro=new ResizeObserver(resize);ro.observe(stage);resize();
+
+const ease=x=>x<.5?2*x*x:1-((-2*x+2)**2)/2;
+const clock=new T.Clock();const tmp=new T.Vector3();
+function frame(){
+ const dt=Math.min(clock.getDelta(),0.05),k=reduce?1:Math.min(1,dt*5);
+ doorT+=((st.door||st.explode?1:0)-doorT)*k;exT+=((st.explode?1:0)-exT)*k;xrT+=((st.xray?1:0)-xrT)*k;
+ doorP.rotation.y=-1.95*ease(doorT);
+ EX.forEach(e=>e.g.position.copy(e.b).addScaledVector(e.o,ease(exT)));
+ wires.visible=sCab.visible=panelCable.visible=exT<0.05;
+ xrMeshes.forEach(m=>{m.material.opacity=1-0.86*xrT;m.material.depthWrite=xrT<0.5});
+ air.visible=st.air;
+ if(st.air){for(let i=0;i<N;i++){ap[i*3+1]+=spd[i]*dt*(reduce?0:1);ap[i*3]+=Math.sin(ap[i*3+1]*20+i)*0.0004;if(ap[i*3+1]>1.62+exT*-0.28)resetP(i,1.18)}ag.attributes.position.needsUpdate=true;air.position.y=-0.28*ease(exT);air.position.z=0.12*ease(exT)}
+ if(fly){fly.k=Math.min(1,fly.k+dt/0.9);const q=ease(fly.k);controls.target.lerpVectors(fly.a.t,fly.t,q);camera.position.lerpVectors(fly.a.p,fly.p,q);if(fly.k>=1)fly=null}
+ controls.autoRotate=st.spin&&!reduce;controls.update();
+ renderer.render(scene,camera);
+ const w=stage.clientWidth,h=stage.clientHeight;
+ const place=(el,v,show)=>{tmp.copy(v).project(camera);const vis=show&&tmp.z<1&&Math.abs(tmp.x)<1.05&&Math.abs(tmp.y)<1.05;el.style.display=vis?'':'none';if(vis){el.style.left=(tmp.x+1)/2*w+'px';el.style.top=(1-tmp.y)/2*h+'px'}};
+ PARTS.forEach(p=>{const o=pins[p.id];let v=o.v;if(inner.has(p.id)||p.id==='panel'||p.id==='muestreo'||p.id==='garita'){v=wp(p.id);if(p.id==='panel')v=new T.Vector3(...ANCH.panel).add(new T.Vector3(0,0.5,-0.08).multiplyScalar(ease(exT)));if(p.id==='muestreo')v=new T.Vector3(...ANCH.muestreo).add(new T.Vector3(0,-0.28,0.12).multiplyScalar(ease(exT)));if(p.id==='garita')v=new T.Vector3(...ANCH.garita).add(new T.Vector3(0.32,0,0).multiplyScalar(ease(exT)))}
+  const showInner=!inner.has(p.id)||doorT>0.6||xrT>0.6;place(o.el,v,st.labels&&showInner)});
+ place(dimEl,dimP,st.labels&&exT<0.5);
+ requestAnimationFrame(frame);
+}
+document.getElementById('status').remove();
+info.innerHTML=`<p class="role" style="font-weight:600;color:var(--green)">Estación Pro · 1 de 10</p><h3>Pulsa una pieza</h3><p class="role">Toca un número o una parte del modelo para ver qué hace, sus datos y su precio. Abre el armario o activa el despiece para ver el interior.</p><dl><dt>Toma de aire</dt><dd>≈ 1,5 m de altura</dd><dt>Armario</dt><dd>400 × 300 × 200 mm</dd><dt>Energía</dt><dd>Solar 100 W + LiFePO4 30 Ah</dd></dl>`;controls.target.set(0,1.6,0.1);camera.position.set(3.1,2.6,3.7);
+document.querySelector('[data-v=general]').classList.add('on');
+frame();
+}
+}
+</script>
+</body>
+</html>
