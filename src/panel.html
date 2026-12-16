@@ -1,8 +1,1359 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SIGMA · Red escolar</title><style>
-:root{color-scheme:light dark;--accent:#188575}*{box-sizing:border-box}body{font:16px system-ui;margin:0 auto;padding:24px;max-width:1250px}header{border-bottom:1px solid #87938d;padding-bottom:16px}h1{margin:0;color:var(--accent)}p{line-height:1.5}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.school{border:1px solid #8a9693;border-radius:12px;padding:16px}.school h2{font-size:19px;margin:0}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}.metric small{display:block;color:inherit;opacity:.8}.metric strong{font-size:20px}.state{font-size:14px}.muted{opacity:.75;font-size:13px}a{color:inherit}#error{font-weight:bold}#mode{font-weight:bold;color:#b56b00}</style></head><body><header><h1>SIGMA / Red ambiental escolar</h1><p>Ayuntamiento de Logroño · 10 colegios · Datos orientativos</p><div id="mode"></div><div id="status" role="status">Conectando…</div><div id="error" role="alert"></div></header><p>Lecturas por minuto. Las medias móviles de 24 horas solo se muestran con al menos un 75 % de minutos válidos. Los índices COV y NOx no son concentraciones de NO₂. Solo SIGMA-10 (piloto Pro) podrá aportar gases calibrados. Las ventanas de 8 h y 24 h son orientativas, no diagnósticos ni comprobación reglamentaria. Ningún valor constituye una certificación sanitaria.</p><main id="grid"></main><script>
-const fields=[['co2','CO₂','ppm'],['pm25','PM2.5','µg/m³'],['pm10','PM10','µg/m³'],['voc','COV','índice'],['nox','NOx','índice'],['temp','Temperatura','°C'],['rh','Humedad','%'],['press','Presión','hPa'],['no2','NO₂','µg/m³'],['o3','O₃','µg/m³'],['co','CO','mg/m³'],['so2','SO₂','µg/m³']];
-const fmt=v=>v==null?'—':Number(v).toLocaleString('es-ES',{maximumFractionDigits:1});
-function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;}
-async function update(){try{const r=await fetch('/api/v1/estado',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();document.querySelector('#mode').textContent=d.sim?'SIMULACIÓN · No son datos reales':'MODO REAL';document.querySelector('#status').textContent='Actualizado: '+new Date(d.server_ts*1000).toLocaleString('es-ES');document.querySelector('#error').textContent='';const grid=document.querySelector('#grid');grid.replaceChildren();for(const s of d.schools){const card=el('section',null,'school');card.append(el('h2',s.node));card.append(el('p',!s.latest?'Sin datos':s.age_s>180?'Datos atrasados · '+s.age_s+' s':s.latest&&fields.every(([k])=>s.latest[k]==null)?'Sin lecturas válidas':'Datos recientes · '+s.age_s+' s','state'));const metrics=el('div',null,'metrics');for(const[k,name,unit]of fields){const m=el('div',null,'metric');m.append(el('small',name),el('strong',fmt(s.latest?.[k])),el('small',unit));metrics.append(m);}card.append(metrics);for(const a of s.averages){const name=fields.find(([k])=>k===a.field)?.[1]??a.field;card.append(el('p',name+' · '+a.hours+' h: '+fmt(a.value)+' '+a.unit+' · Cobertura '+fmt(a.coverage*100)+' %'+(a.value!=null&&a.value>a.guide?' · Supera referencia orientativa OMS':''),'muted'));}if(s.latest?.calibration_id)card.append(el('p','Calibración: '+s.latest.calibration_id,'muted'));const a=el('a','Historial 24 h (JSON)');a.href='/api/v1/historial/'+encodeURIComponent(s.node);card.append(a);grid.append(card);}}catch(e){document.querySelector('#error').textContent='No se ha podido actualizar. Las lecturas que se muestran pueden estar atrasadas.';}}
-update();setInterval(update,15000);
-</script></body></html>
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SIGMA · Calidad del aire en Logroño</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #112c3c;
+        --sub: #526c7c;
+        --bg: #f4f7fa;
+        --paper: #fff;
+        --line: #dfe7ed;
+        --teal: #007e76;
+        --soft: #e6f7f3;
+        --warn: #994600;
+        --shadow: 0 2px 4px #18394a05;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.5 Inter,
+          'Segoe UI',
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      select,
+      a {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 9px 13px;
+        font-weight: 600;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--teal);
+        color: var(--teal);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      :focus-visible {
+        outline: 3px solid #469ff1;
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 2.4vw, 36px);
+        letter-spacing: -0.04em;
+        line-height: 1.24;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.025em;
+      }
+      small,
+      .small {
+        font-size: 13px;
+        color: var(--sub);
+      }
+      .flex,
+      .spread,
+      .action,
+      .brand,
+      .station,
+      .tag,
+      .reading {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .spread {
+        justify-content: space-between;
+      }
+      svg {
+        display: block;
+        flex-shrink: 0;
+      }
+      aside {
+        background: #102b3c;
+        color: #c5d5df;
+        width: 230px;
+        padding: 28px 17px;
+        position: fixed;
+        inset: 0 auto 0 0;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      .brand {
+        font-size: 24px;
+        letter-spacing: 0.11em;
+        font-weight: 800;
+        color: white;
+        padding: 0 10px;
+      }
+      .brand svg {
+        color: #52e0c3;
+        width: 38px;
+        height: 38px;
+      }
+      .place {
+        margin: 4px 11px 0;
+        font-size: 13px;
+        color: #b1c8d6;
+      }
+      #total {
+        background: #19394c;
+        border-radius: 12px;
+        padding: 14px;
+        color: #d4e5eb;
+        font-size: 13px;
+      }
+      #total strong {
+        color: #fff;
+        font-size: 17px;
+      }
+      #bar {
+        display: flex;
+        gap: 4px;
+        margin-top: 12px;
+      }
+      #bar i {
+        height: 5px;
+        border-radius: 2px;
+        flex: 1;
+      }
+      .upper {
+        font-weight: 700;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+      }
+      nav .upper {
+        margin: 0 12px 10px;
+        color: #9eb8c7;
+      }
+      .station {
+        width: 100%;
+        margin: 3px 0;
+        padding: 11px 14px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        font-size: 14px;
+        letter-spacing: 0.02em;
+      }
+      .station:hover {
+        background: #214356;
+        color: white;
+      }
+      .station[aria-current='true'] {
+        background: #205053;
+        color: #92ffe5;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        display: inline-block;
+        flex: none;
+        border-radius: 50%;
+        background: #91a5b2;
+      }
+      .ok {
+        background: #35cf9f;
+      }
+      .late {
+        background: #ffb656;
+      }
+      .station .dot {
+        margin-left: auto;
+      }
+      .legend {
+        margin-top: auto;
+        display: grid;
+        gap: 7px;
+        border-top: 1px solid #335062;
+        padding: 18px 12px 0;
+        font-size: 12px;
+      }
+      main {
+        margin-left: 230px;
+        padding: 0 clamp(20px, 3.2vw, 56px) 25px;
+      }
+      .wrap {
+        max-width: 1450px;
+        margin: auto;
+      }
+      header {
+        min-height: 72px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 26px;
+      }
+      header .flex {
+        gap: 14px;
+      }
+      .tag {
+        font-size: 12px;
+        font-weight: 650;
+        color: var(--teal);
+        background: var(--soft);
+        border-radius: 24px;
+        padding: 5px 11px;
+        gap: 7px;
+      }
+      .warn {
+        color: var(--warn);
+        background: #fff0d9;
+      }
+      .off {
+        color: var(--sub);
+        background: var(--bg);
+      }
+      .action {
+        justify-content: center;
+        box-shadow: var(--shadow);
+        font-size: 13px;
+      }
+      #refresh {
+        padding: 9px;
+      }
+      .intro {
+        margin: 0 0 22px;
+      }
+      .intro p {
+        margin-top: 5px;
+      }
+      .cards,
+      .lower {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .card,
+      .box {
+        border-radius: 16px;
+        border: 1px solid var(--line);
+        background: var(--paper);
+        box-shadow: var(--shadow);
+        min-width: 0;
+      }
+      .card {
+        padding: 17px 18px;
+        text-align: left;
+        overflow: hidden;
+        position: relative;
+      }
+      .card:hover,
+      .card[aria-pressed='true'] {
+        border-color: var(--color);
+        color: inherit;
+      }
+      .card[aria-pressed='true'] {
+        box-shadow: inset 0 0 0 1px var(--color);
+      }
+      .symbol {
+        display: grid;
+        place-items: center;
+        background: color-mix(in srgb, var(--color) 11%, var(--paper));
+        color: var(--color);
+        border-radius: 10px;
+        width: 34px;
+        height: 34px;
+      }
+      .card b {
+        font-size: 15px;
+      }
+      .reading {
+        gap: 6px;
+        align-items: baseline;
+        margin: 9px 0 4px;
+      }
+      .reading strong {
+        font-size: 32px;
+        letter-spacing: -0.045em;
+        line-height: 1.3;
+      }
+      .reading small {
+        font-weight: 500;
+      }
+      .spark {
+        height: 40px;
+        width: 100%;
+      }
+      .lower {
+        grid-template-columns: minmax(0, 2.15fr) minmax(265px, 1fr);
+        margin: 18px 0;
+      }
+      .box {
+        padding: 21px 23px;
+      }
+      .tools {
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      #metric {
+        font-size: 15px;
+        max-width: 100%;
+      }
+      .ranges {
+        display: flex;
+        gap: 2px;
+        background: var(--bg);
+        padding: 4px;
+        border-radius: 9px;
+      }
+      .ranges button {
+        font-size: 12px;
+        background: none;
+        border: 0;
+        color: var(--sub);
+        padding: 6px 11px;
+      }
+      .ranges [aria-pressed='true'] {
+        background: var(--paper);
+        box-shadow: 0 1px 5px #153d5225;
+        color: var(--teal);
+      }
+      #plot {
+        height: 225px;
+        position: relative;
+        margin: 12px 0 3px;
+        touch-action: pan-y;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #tip {
+        position: absolute;
+        pointer-events: none;
+        top: 3px;
+        background: #102b3c;
+        color: white;
+        border-radius: 8px;
+        padding: 7px 11px;
+        font-size: 12px;
+      }
+      #empty {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        color: var(--sub);
+        text-align: center;
+      }
+      .stats {
+        border-top: 1px solid var(--line);
+        padding-top: 13px;
+        display: flex;
+        justify-content: space-around;
+        gap: 5px;
+      }
+      .stats span {
+        display: grid;
+        text-align: center;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .stats b {
+        font-size: 16px;
+        color: var(--ink);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        text-align: left;
+        width: 100%;
+        padding: 14px 0;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        border-radius: 0;
+        font-size: 14px;
+        font-weight: 500;
+        gap: 10px;
+      }
+      .row strong {
+        margin-left: auto;
+        font-size: 16px;
+      }
+      .row:last-child {
+        border: 0;
+      }
+      .row[aria-pressed='true'] {
+        color: var(--teal);
+      }
+      #air {
+        margin: 10px 0 0;
+      }
+      #other {
+        padding-bottom: 10px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+        text-align: right;
+        font-size: 14px;
+      }
+      td,
+      th {
+        border-bottom: 1px solid var(--line);
+        padding: 13px 10px;
+      }
+      th {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--sub);
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 0;
+      }
+      td button {
+        color: var(--teal);
+        border: 0;
+        padding: 3px 0;
+      }
+      td button:hover {
+        text-decoration: underline;
+      }
+      .exceeds {
+        color: var(--warn);
+        font-weight: bold;
+      }
+      .scroll {
+        overflow: auto;
+        margin-top: 10px;
+      }
+      details {
+        margin-top: 13px;
+        color: var(--sub);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details p {
+        max-width: 85ch;
+        margin-top: 9px;
+      }
+      footer {
+        padding: 18px 2px;
+        flex-wrap: wrap;
+      }
+      #error {
+        margin: 0 0 18px;
+        border-radius: 10px;
+        padding: 12px;
+      }
+      #mobile,
+      .mobile {
+        display: none;
+      }
+      @media (min-width: 1500px) {
+        #plot {
+          height: 270px;
+        }
+        .row {
+          padding: 18px 0;
+        }
+      }
+      @media (max-width: 1120px) {
+        aside {
+          width: 196px;
+          padding: 22px 12px;
+        }
+        main {
+          margin-left: 196px;
+          padding-inline: 20px;
+        }
+        .card {
+          padding: 14px;
+        }
+        .box {
+          padding: 16px;
+        }
+        .cards,
+        .lower {
+          gap: 12px;
+        }
+        .reading strong {
+          font-size: 27px;
+        }
+        .lower {
+          grid-template-columns: minmax(0, 1.9fr) minmax(238px, 1fr);
+        }
+      }
+      @media (max-width: 960px) {
+        aside {
+          display: none;
+        }
+        main {
+          margin: 0;
+        }
+        .mobile {
+          display: flex;
+          background: #102b3c;
+          padding: 13px 18px;
+          justify-content: space-between;
+          align-items: center;
+        }
+        .brand {
+          font-size: 19px;
+          padding: 0;
+        }
+        .brand svg {
+          width: 30px;
+          height: 30px;
+        }
+        #mobile {
+          display: block;
+          max-width: 60%;
+          font-size: 13px;
+        }
+        header {
+          margin-bottom: 18px;
+          min-height: 60px;
+        }
+      }
+      @media (max-width: 735px) {
+        .cards {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .lower {
+          grid-template-columns: 1fr;
+          margin: 12px 0;
+        }
+        main {
+          padding: 0 13px 14px;
+        }
+        .intro {
+          margin-bottom: 15px;
+        }
+        .intro .flex {
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .tag {
+          padding: 4px 8px;
+          font-size: 11px;
+        }
+        .small,
+        small {
+          font-size: 12px;
+        }
+        header .flex {
+          gap: 7px;
+        }
+        .wide {
+          display: none;
+        }
+        .card {
+          padding: 12px;
+        }
+        .spark {
+          height: 30px;
+        }
+        .reading strong {
+          font-size: 26px;
+        }
+        .card b {
+          font-size: 14px;
+        }
+        .symbol {
+          width: 30px;
+          height: 30px;
+        }
+        .box {
+          padding: 15px;
+        }
+        .ranges button {
+          padding: 6px 9px;
+        }
+        #plot {
+          height: 200px;
+        }
+        #metric {
+          font-size: 14px;
+        }
+        .row {
+          padding: 11px 0;
+        }
+        h2 {
+          font-size: 17px;
+        }
+        td,
+        th {
+          padding: 11px 7px;
+        }
+        .intro .action {
+          padding: 10px;
+        }
+        .intro h1 {
+          font-size: 25px;
+        }
+        #time {
+          font-size: 11px;
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #eef7ff;
+          --sub: #abc2d1;
+          --bg: #0e202e;
+          --paper: #162f40;
+          --line: #304b5e;
+          --teal: #60e2c6;
+          --soft: #174846;
+          --warn: #ffd398;
+          color-scheme: dark;
+        }
+        .warn {
+          background: #4b331f;
+        }
+      }
+
+      @media (max-width: 735px) {
+        table,
+        tbody,
+        tr,
+        td {
+          display: block;
+          white-space: normal;
+        }
+        thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        tr {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px 10px;
+          padding: 12px 0;
+          border-top: 1px solid var(--line);
+        }
+        td,
+        td:first-child,
+        td:last-child {
+          padding: 0;
+          text-align: left;
+          border: none;
+        }
+        td:first-child {
+          grid-column: span 2;
+        }
+        td:nth-child(2) {
+          grid-column: span 2;
+          display: flex;
+          justify-content: space-between;
+        }
+        td:not(:first-child)::before {
+          content: attr(data-label);
+          display: block;
+          font-size: 12px;
+          color: var(--sub);
+        }
+        .card:nth-child(4) .flex {
+          gap: 5px;
+          font-size: 13px;
+        }
+      }
+      @media (max-width: 360px) {
+        .symbol {
+          width: 24px;
+          height: 24px;
+        }
+        .card {
+          padding: 10px;
+        }
+        .cards {
+          gap: 8px;
+        }
+        .reading {
+          flex-wrap: wrap;
+          gap: 3px;
+        }
+        .reading strong {
+          font-size: 23px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div>
+        <div class="brand"></div>
+        <p class="place">Red escolar de Logroño</p>
+      </div>
+      <div id="total">
+        <div class="spread">Al día <strong id="count">—</strong></div>
+        <div id="bar"></div>
+      </div>
+      <nav aria-label="Estaciones">
+        <p class="upper">Estaciones</p>
+        <div id="stations"></div>
+      </nav>
+      <div class="legend">
+        <span class="flex"><i class="dot ok"></i>Datos recientes</span
+        ><span class="flex"><i class="dot late"></i>Datos atrasados</span
+        ><span class="flex"><i class="dot"></i>Sin lecturas válidas</span>
+      </div>
+    </aside>
+    <div class="mobile">
+      <div class="brand"></div>
+      <select id="mobile" aria-label="Estación">
+        <option>Conectando…</option>
+      </select>
+    </div>
+    <main>
+      <div class="wrap">
+        <header class="spread">
+          <div class="flex">
+            <b class="wide">Calidad del aire</b><span id="mode" class="tag">Conectando…</span>
+          </div>
+          <div class="flex">
+            <span class="small"><span class="wide">Actualizado </span><span id="time">—</span></span
+            ><button
+              class="action"
+              id="refresh"
+              aria-label="Actualizar ahora"
+              title="Actualizar ahora"
+            ></button>
+          </div>
+        </header>
+        <div id="error" role="alert" class="warn" hidden></div>
+        <div class="spread intro">
+          <div>
+            <div class="flex">
+              <h1 id="node">Estaciones</h1>
+              <span id="state" class="tag" role="status" hidden></span>
+            </div>
+            <p class="small" id="date">Esperando al servidor…</p>
+          </div>
+          <button
+            id="export"
+            class="action"
+            aria-label="Descargar historial CSV de 24 horas"
+            title="Descargar historial CSV de 24 horas"
+            disabled
+          ></button>
+        </div>
+        <div class="cards" id="cards"></div>
+        <div class="lower">
+          <section class="box">
+            <div class="spread tools">
+              <select id="metric" aria-label="Variable del gráfico"></select>
+              <div class="ranges" role="group" aria-label="Periodo del gráfico">
+                <button>1 h</button><button>6 h</button><button>12 h</button
+                ><button aria-pressed="true">24 h</button>
+              </div>
+            </div>
+            <div id="plot" tabindex="0" role="img" aria-label="Historial de mediciones">
+              <canvas id="graph"></canvas>
+              <div id="empty">Cargando historial…</div>
+              <div id="tip" hidden></div>
+            </div>
+            <div class="stats" id="stats"></div>
+          </section>
+          <section class="box" id="other">
+            <h2>Otras mediciones</h2>
+            <div id="air"></div>
+          </section>
+        </div>
+        <section class="box">
+          <div class="spread tools">
+            <h2>Contaminantes y medias</h2>
+            <span class="small">Referencias OMS orientativas</span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Contaminante</th>
+                  <th>Última lectura</th>
+                  <th>Periodo</th>
+                  <th>Media</th>
+                  <th>Cobertura</th>
+                  <th>Referencia</th>
+                </tr>
+              </thead>
+              <tbody id="averages"></tbody>
+            </table>
+          </div>
+          <details>
+            <summary>Cómo interpretar los datos</summary>
+            <p>
+              Las medias requieren al menos un 75 % de minutos válidos. El naranja indica una media superior a
+              la referencia. Un guion indica que falta el dato. Las referencias se aplican al periodo
+              indicado, nunca a una lectura aislada.
+            </p>
+            <p>
+              Los índices COV y NOx no son concentraciones de gases individuales. Las mediciones son
+              orientativas y no certifican el cumplimiento normativo ni la seguridad sanitaria. Los
+              minigráficos muestran las muestras disponibles de la última hora. El gráfico y el CSV filtran
+              los gases según la calibración de la última muestra. El JSON contiene el historial original.
+            </p>
+            <p id="cal"></p>
+          </details>
+        </section>
+        <footer class="spread small">
+          <span>Logroño · Hora peninsular · Actualización cada 15 s</span
+          ><a id="raw" hidden>Historial de 24 h en JSON</a>
+        </footer>
+      </div>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const fields = [
+        ['co2', 'CO₂', 'ppm', '#00a18b', 'Dióxido de carbono'],
+        ['pm25', 'PM2.5', 'µg/m³', '#3986e8', 'Partículas finas'],
+        ['pm10', 'PM10', 'µg/m³', '#8865db', 'Partículas PM10'],
+        ['temp', 'Temperatura', '°C', '#eb8538', 'Temperatura'],
+        ['rh', 'Humedad', '%', '#3689da', 'Humedad relativa'],
+        ['press', 'Presión', 'hPa', '#74849c', 'Presión atmosférica'],
+        ['voc', 'COV', 'índice', '#149d87', 'Compuestos orgánicos volátiles'],
+        ['nox', 'NOx', 'índice', '#9769d6', 'Óxidos de nitrógeno'],
+        ['no2', 'NO₂', 'µg/m³', '#b06ecb', 'Dióxido de nitrógeno'],
+        ['o3', 'O₃', 'µg/m³', '#248fc6', 'Ozono'],
+        ['co', 'CO', 'mg/m³', '#cc7c35', 'Monóxido de carbono'],
+        ['so2', 'SO₂', 'µg/m³', '#0c9d99', 'Dióxido de azufre'],
+      ];
+      const paths = {
+        wind: 'M2 8h13a3 3 0 1 0-3-3M1 12h18a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3',
+        refresh: 'M20 5v6h-6M4 19v-6h6M4 9a8 8 0 0 1 14-3l2 5M4 13l2 5a8 8 0 0 0 14-3',
+        download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+        school: 'M2 21h20M4 21V9l8-5 8 5v12M9 21v-6h6v6M12 4V1h5M11 10h2',
+        co2: 'M7 18H6a4 4 0 0 1-1-8 7 7 0 0 1 13-1 4.5 4.5 0 0 1 0 9H7Z',
+        pm25: 'M6 6h.1M11 4h.1M16 7h.1M8 11h.1M14 12h.1M19 14h.1M5 16h.1M11 18h.1M16 20h.1',
+        pm10: 'M8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M11 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+        temp: 'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 10v8M18 5h2M18 9h2',
+        rh: 'M12 2C10 6 5 10 5 15a7 7 0 1 0 14 0c0-5-5-9-7-13ZM9 15q0 2 2 3',
+        press: 'M3 19a10 10 0 1 1 18 0ZM12 15l5-6M6 13h1M12 7v1',
+        nox: 'M10 3h4M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8',
+      };
+      function icon(k) {
+        return (
+          '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
+          (k === 'pm25' ? 3 : 1.8) +
+          '" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+          (paths[k] || paths.wind) +
+          '"/></svg>'
+        );
+      }
+      document.querySelectorAll('.brand').forEach((b) => (b.innerHTML = icon('wind') + 'SIGMA'));
+      $('export').innerHTML = icon('download') + '<span class="wide">Exportar</span> CSV';
+      $('refresh').innerHTML = icon('refresh');
+      const finite = Number.isFinite;
+      const fmt = (v) => (finite(v) ? v.toLocaleString('es-ES', { maximumFractionDigits: 2 }) : '—');
+      const zone = 'Europe/Madrid';
+      function stamp(t, opts = { hour: '2-digit', minute: '2-digit' }) {
+        return new Date(t * 1000).toLocaleString('es-ES', { timeZone: zone, ...opts });
+      }
+      const clock = (t) => stamp(t, { timeStyle: 'medium' });
+      let data,
+        selected = '',
+        current,
+        historyRows = [],
+        hours = 24,
+        metric = 'co2',
+        historyError = '',
+        failed = false;
+      let pending,
+        loading = false,
+        points = [],
+        hover = -1;
+      const buttons = new Map();
+      fields.forEach(([key, name, unit, color, desc], i) => {
+        $('metric').add(new Option(name + ' · ' + unit, key));
+        if (i >= 8) return;
+        const b = document.createElement('button');
+        b.style.setProperty('--color', color);
+        b.title =
+          'Ver historial de ' + desc.toLowerCase() + (i < 4 ? ' · Minigráfico de la última hora' : '');
+        b.className = i < 4 ? 'card' : 'row';
+        const label = '<span class="symbol">' + icon(key) + '</span>' + name;
+        b.innerHTML =
+          i < 4
+            ? '<span class="flex">' +
+              label +
+              '</span><span class="reading"><strong>—</strong><small>' +
+              unit +
+              '</small></span><canvas class="spark" aria-hidden="true"></canvas>'
+            : label + '<strong>—</strong><small>' + unit + '</small>';
+        b.onclick = () => chooseMetric(key);
+        $(i < 4 ? 'cards' : 'air').append(b);
+        buttons.set(key, b);
+      });
+      function chooseMetric(key) {
+        metric = key;
+        $('metric').value = key;
+        for (const [k, b] of buttons) b.setAttribute('aria-pressed', String(k === key));
+        hover = -1;
+        draw();
+      }
+      $('metric').onchange = (e) => chooseMetric(e.target.value);
+      document.querySelectorAll('.ranges button').forEach(
+        (b) =>
+          (b.onclick = () => {
+            hours = parseInt(b.textContent);
+            document
+              .querySelectorAll('.ranges button')
+              .forEach((x) => x.setAttribute('aria-pressed', String(b === x)));
+            hover = -1;
+            draw();
+          }),
+      );
+      function status(s) {
+        if (failed) return ['', 'Sin conexión'];
+        if (!s.latest) return ['', 'Sin datos'];
+        if (!fields.some(([k]) => finite(s.latest[k]))) return ['', 'Sin lecturas válidas'];
+        return s.age_s > 180 ? ['late', 'Datos atrasados'] : ['ok', 'Datos recientes'];
+      }
+      function render() {
+        const list = data.schools;
+        current = list.find((s) => s.node === selected) || list[0];
+        selected = current.node;
+        $('mode').textContent = data.sim ? 'SIMULACIÓN' : 'Datos reales';
+        $('mode').className = 'tag' + (data.sim ? ' warn' : '');
+        $('time').textContent = clock(data.server_ts);
+        $('count').textContent = list.filter((s) => status(s)[0] === 'ok').length + ' / ' + list.length;
+        $('bar').replaceChildren();
+        const stations = $('stations'),
+          mobile = $('mobile');
+        if ([...stations.children].map((b) => b.dataset.id).join() !== list.map((s) => s.node).join()) {
+          stations.replaceChildren();
+          mobile.replaceChildren();
+          for (const { node } of list) {
+            const b = document.createElement('button');
+            b.className = 'station';
+            b.dataset.id = node;
+            b.innerHTML = icon('school') + '<span></span><i class="dot"></i>';
+            b.querySelector('span').textContent = node;
+            b.onclick = () => selectNode(node);
+            stations.append(b);
+            mobile.add(new Option(node, node));
+          }
+        }
+        list.forEach((s, i) => {
+          const [cl, label] = status(s),
+            b = stations.children[i];
+          b.setAttribute('aria-current', String(s.node === selected));
+          b.setAttribute('aria-label', s.node + ' · ' + label);
+          b.title = label;
+          b.lastChild.className = 'dot ' + cl;
+          const line = document.createElement('i');
+          line.className = 'dot ' + cl;
+          $('bar').append(line);
+          mobile.options[i].textContent = s.node + (cl === 'ok' ? '' : ' · ' + label);
+        });
+        mobile.value = selected;
+        const s = current,
+          [cl, label] = status(s);
+        $('node').textContent = selected;
+        $('state').hidden = false;
+        $('state').className = 'tag ' + (cl === 'ok' ? '' : cl === 'late' ? 'warn' : 'off');
+        $('state').innerHTML = '<i class="dot ' + cl + '"></i>' + label;
+        $('date').textContent = s.latest
+          ? 'Medición del ' + stamp(s.latest.ts, { dateStyle: 'medium', timeStyle: 'medium' })
+          : 'Aún no hay mediciones de esta estación';
+        for (const [k, b] of buttons) b.querySelector('strong').textContent = fmt(s.latest?.[k]);
+        $('cal').textContent = s.latest?.calibration_id ? 'Calibración: ' + s.latest.calibration_id : '';
+        const table = $('averages');
+        const active = document.activeElement?.dataset.field;
+        table.replaceChildren();
+        for (const a of s.averages) {
+          const f = fields.find((x) => x[0] === a.field);
+          if (!f) continue;
+          const tr = table.insertRow(),
+            button = document.createElement('button');
+          button.dataset.field = a.field;
+          button.textContent = f[1] + ' · ' + f[4];
+          button.onclick = () => {
+            chooseMetric(a.field);
+            $('plot').focus();
+          };
+          tr.insertCell().append(button);
+          const reading = (n) => (finite(n) ? fmt(n) + ' ' + a.unit : '—');
+          tr.insertCell().textContent = reading(s.latest?.[a.field]);
+          tr.insertCell().textContent = a.hours + ' h';
+          const mean = tr.insertCell();
+          mean.textContent = reading(a.value);
+          if (a.value!=null && a.value > a.guide) {
+            mean.className = 'exceeds';
+            mean.textContent += ' ↑';
+            mean.title = 'Supera la referencia orientativa OMS';
+          }
+          tr.insertCell().textContent = finite(a.coverage) ? fmt(a.coverage * 100) + ' %' : '—';
+          tr.insertCell().textContent = reading(a.guide);
+          [...tr.cells].forEach(
+            (cell, i) => (cell.dataset.label = table.closest('table').tHead.rows[0].cells[i].textContent),
+          );
+          if (active === a.field) button.focus({ preventScroll: true });
+        }
+        $('raw').href = '/api/v1/historial/' + encodeURIComponent(selected);
+        $('raw').hidden = false;
+        paint();
+      }
+      $('mobile').onchange = (e) => selectNode(e.target.value);
+      function selectNode(id) {
+        if (id === selected) return;
+        selected = id;
+        historyRows = [];
+        historyError = '';
+        hover = -1;
+        render();
+        loadHistory();
+      }
+      async function request(path, signal) {
+        const response = await fetch('/api/v1/' + path, { cache: 'no-store', signal });
+        if (!response.ok) throw Error('HTTP ' + response.status);
+        return response.json();
+      }
+      async function update(manual = false) {
+        if (loading) return;
+        loading = true;
+        $('refresh').disabled = true;
+        const controller = new AbortController(),
+          timeout = setTimeout(() => controller.abort(), 12000);
+        try {
+          const next = await request('estado', controller.signal);
+          if (
+            !finite(next.server_ts) ||
+            typeof next.sim !== 'boolean' ||
+            !next.schools?.length ||
+            !next.schools.every((s) => typeof s.node === 'string' && Array.isArray(s.averages))
+          )
+            throw Error();
+          const old = current?.latest;
+          if (data?.sim !== next.sim) pending?.abort();
+          const reset = data?.sim !== next.sim || !next.schools.some((s) => s.node === selected);
+          if (reset) {
+            historyRows = [];
+            historyError = '';
+            hover = -1;
+          } else historyRows = historyRows.filter((r) => r.ts >= next.server_ts - 86400);
+          data = next;
+          failed = false;
+          $('error').hidden = true;
+          render();
+          if (
+            reset ||
+            manual ||
+            historyError ||
+            old?.ts !== current.latest?.ts ||
+            (!historyRows.length && current.latest)
+          )
+            loadHistory();
+        } catch {
+          failed = true;
+          $('error').hidden = false;
+          $('error').textContent =
+            'No se pudo actualizar el panel. ' +
+            (data ? 'Se conservan los últimos datos recibidos. ' : '') +
+            'Se reintentará automáticamente.';
+          if (data) render();
+          else {
+            $('mode').textContent = 'Sin conexión';
+            $('date').textContent = 'Servidor no disponible';
+            $('empty').textContent = 'Sin conexión con el servidor';
+          }
+        } finally {
+          clearTimeout(timeout);
+          loading = false;
+          $('refresh').disabled = false;
+        }
+      }
+      async function loadHistory() {
+        pending?.abort();
+        const controller = (pending = new AbortController()),
+          timer = setTimeout(() => controller.abort(), 12000);
+        const id = selected;
+        historyError = '';
+        paint();
+        try {
+          const rows = await request('historial/' + encodeURIComponent(id), controller.signal);
+          if (controller !== pending) return;
+          historyRows = rows
+            .filter((r) => r.node === id && r.sim === data.sim && finite(r.ts))
+            .sort((a, b) => a.ts - b.ts);
+        } catch {
+          if (controller !== pending) return;
+          historyRows = [];
+          historyError = 'Historial no disponible. Pulsa actualizar para reintentar.';
+        } finally {
+          clearTimeout(timer);
+          if (controller === pending) {
+            pending = null;
+            hover = -1;
+            paint();
+          }
+        }
+      }
+      function value(r, k) {
+        if (
+          ['no2', 'o3', 'co', 'so2'].includes(k) &&
+          (!r.calibration_id || r.calibration_id !== current.latest?.calibration_id)
+        )
+          return null;
+        return finite(r[k]) ? r[k] : null;
+      }
+      function series(k, start, end) {
+        return historyRows.filter((r) => r.ts >= start && r.ts <= end).map((r) => [r.ts, value(r, k)]);
+      }
+      function surface(canvas) {
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight,
+          scale = Math.min(devicePixelRatio || 1, 2);
+        canvas.width = w * scale;
+        canvas.height = h * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        return { ctx, w, h };
+      }
+      function curve(ctx, rows, x, y, bottom, color, mini) {
+        const gradient = ctx.createLinearGradient(0, 0, 0, bottom);
+        gradient.addColorStop(0, color + '48');
+        gradient.addColorStop(1, color + '04');
+        ctx.lineWidth = mini ? 1.8 : 2.4;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = color;
+        let group = [];
+        function finish() {
+          if (!group.length) return;
+          const path = new Path2D();
+          group.forEach(([t, v], i) => (i ? path.lineTo(x(t), y(v)) : path.moveTo(x(t), y(v))));
+          if (group.length === 1) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x(group[0][0]), y(group[0][1]), 2, 0, 7);
+            ctx.fill();
+          } else {
+            ctx.stroke(path);
+            path.lineTo(x(group.at(-1)[0]), bottom);
+            path.lineTo(x(group[0][0]), bottom);
+            path.closePath();
+            ctx.fillStyle = gradient;
+            ctx.fill(path);
+          }
+          group = [];
+        }
+        for (const pair of rows) {
+          if (pair[1] === null || (group.length && pair[0] - group.at(-1)[0] > 180)) finish();
+          if (pair[1] !== null) group.push(pair);
+        }
+        finish();
+      }
+      function paint() {
+        $('export').disabled = !historyRows.length;
+        for (const [key, , , color] of fields.slice(0, 4)) {
+          const { ctx, w, h } = surface(buttons.get(key).querySelector('canvas'));
+          const last = Math.max(data.server_ts, historyRows.at(-1)?.ts || 0);
+          const rows = series(key, last - 3600, last);
+          const vals = rows.map((p) => p[1]).filter(finite);
+          if (!vals.length) continue;
+          const low = Math.min(...vals),
+            high = Math.max(...vals),
+            first = rows[0][0];
+          curve(
+            ctx,
+            rows,
+            (t) => 2 + ((w - 4) * (t - first)) / (rows.at(-1)[0] - first || 1),
+            (v) => (high === low ? h / 2 : 3 + ((h - 7) * (high - v)) / (high - low)),
+            h,
+            color,
+            true,
+          );
+        }
+        draw();
+      }
+      function draw() {
+        const { ctx, w, h } = surface($('graph'));
+        const [, name, unit, color] = fields.find((f) => f[0] === metric);
+        const end = Math.max(data?.server_ts || 0, historyRows.at(-1)?.ts || 0),
+          start = end - hours * 3600;
+        const rows = series(metric, start, end);
+        points = rows.filter((x) => finite(x[1]));
+        const values = points.map((p) => p[1]),
+          n = values.length;
+        const lo = Math.min(...values),
+          hi = Math.max(...values),
+          avg = values.reduce((a, b) => a + b, 0) / n;
+        $('stats').innerHTML = ['Mínimo', 'Media de muestras', 'Máximo']
+          .map((l, i) => '<span>' + l + '<b>' + fmt([lo, avg, hi][i]) + '</b></span>')
+          .join('');
+        $('tip').hidden = true;
+        $('empty').hidden = !!n;
+        $('empty').textContent =
+          historyError ||
+          (pending ? 'Cargando historial…' : 'Sin lecturas de ' + name + ' en las últimas ' + hours + ' h');
+        $('plot').setAttribute(
+          'aria-label',
+          name +
+            ', ' +
+            hours +
+            ' h. ' +
+            (n
+              ? 'Mínimo ' +
+                fmt(lo) +
+                ', media ' +
+                fmt(avg) +
+                ', máximo ' +
+                fmt(hi) +
+                ' ' +
+                unit +
+                '. Usa las flechas para consultar las muestras.'
+              : $('empty').textContent),
+        );
+        if (!n || !w) return;
+        const style = getComputedStyle(document.body);
+        const pad = (hi - lo) * 0.12 || Math.max(0.1, Math.abs(hi) * 0.02);
+        const min = lo >= 0 ? Math.max(0, lo - pad) : lo - pad,
+          max = hi + pad;
+        ctx.font = '12px Arial';
+        ctx.fillStyle = style.getPropertyValue('--sub');
+        const left = Math.max(36, ...[min, max].map((v) => ctx.measureText(fmt(v)).width + 12));
+        const right = w - 19,
+          bottom = h - 28;
+        const x = (t) => left + ((right - left) * (t - start)) / (end - start),
+          y = (v) => 10 + ((bottom - 10) * (max - v)) / (max - min);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < 5; i++) {
+          const v = min + ((max - min) * i) / 4;
+          ctx.fillText(fmt(v), left - 9, y(v));
+          ctx.strokeStyle = style.getPropertyValue('--line');
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(left, y(v));
+          ctx.lineTo(right, y(v));
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.textAlign = 'center';
+        const steps = w < 440 ? 4 : 6;
+        for (let i = 0; i <= steps; i++) {
+          const t = start + ((end - start) * i) / steps;
+          ctx.fillText(stamp(t), x(t), h - 9);
+        }
+        curve(ctx, rows, x, y, bottom, color, false);
+        const [t, v] = points[hover] || points.at(-1);
+        if (points[hover]) {
+          const tip = $('tip');
+          tip.hidden = false;
+          tip.textContent = clock(t) + ' · ' + fmt(v) + ' ' + unit;
+          tip.style.left = Math.max(0, Math.min(w - tip.offsetWidth, x(t) - tip.offsetWidth / 2)) + 'px';
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x(t), 10);
+          ctx.lineTo(x(t), bottom);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(x(t), y(v), 4.5, 0, 7);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = style.getPropertyValue('--paper');
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        $('graph').onpointermove = (e) => {
+          if (!points.length) return;
+          const time = start + ((end - start) * (e.offsetX - left)) / (right - left);
+          const closest = points.reduce(
+            (best, p, i) => (Math.abs(p[0] - time) < Math.abs(points[best][0] - time) ? i : best),
+            0,
+          );
+          if (hover !== closest) {
+            hover = closest;
+            draw();
+          }
+        };
+      }
+      $('plot').onkeydown = (e) => {
+        if (!points.length || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+        e.preventDefault();
+        hover = Math.max(
+          0,
+          Math.min(
+            points.length - 1,
+            (hover < 0 ? points.length - 1 : hover) + (e.key === 'ArrowLeft' ? -1 : 1),
+          ),
+        );
+        draw();
+      };
+      $('plot').onpointerleave = $('plot').onblur = () => {
+        hover = -1;
+        draw();
+      };
+      $('export').onclick = () => {
+        const lines = [['Estación', 'Fecha UTC', 'Modo', ...fields.map((f) => f[1] + ' (' + f[2] + ')')]];
+        for (const r of historyRows) {
+          lines.push([
+            selected,
+            new Date(r.ts * 1000).toISOString(),
+            data.sim ? 'SIMULACIÓN' : 'REAL',
+            ...fields.map(([k]) => String(value(r, k) ?? '').replace('.', ',')),
+          ]);
+        }
+        const url = URL.createObjectURL(
+          new Blob(['\uFEFF' + lines.map((row) => row.join(';')).join('\r\n')], {
+            type: 'text/csv;charset=utf-8',
+          }),
+        );
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = selected + (data.sim ? '-demo' : '-real') + '-24h.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      };
+      $('refresh').onclick = () => update(true);
+      new ResizeObserver(() => data && paint()).observe($('plot'));
+      matchMedia('(prefers-color-scheme: dark)').onchange = () => data && paint();
+      chooseMetric(metric);
+      update();
+      setInterval(() => {
+        if (!document.hidden) update();
+      }, 15000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) update(true);
+      });
+    </script>
+  </body>
+</html>
