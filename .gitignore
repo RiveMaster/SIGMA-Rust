@@ -6,3 +6,5 @@
 __pycache__/
 /calibracion-real.json
 *.key
+
+/.venv/
