@@ -14,7 +14,7 @@ SIGMA es una propuesta para medir la calidad del aire exterior en **10 colegios 
 | Margen provisional | 739,49 € |
 | Software | Rust · Ubuntu Server 26.04 LTS |
 
-> **Estado del proyecto:** el diseño de compra propuesto usa ESP32-C6 y sensores SPEC. El código publicado es v0.4, para Linux/Olimex A64 y Alphasense; solo SIGMA-10 simula los gases adicionales. El nuevo firmware, las calibraciones individuales y el prototipo están pendientes. Los presupuestos antiguos del repositorio no corresponden a este nuevo diseño.
+> **Estado del proyecto:** el diseño de compra propuesto usa ESP32-C6 y sensores SPEC. El código publicado es v0.4, para Linux/Olimex A64 y Alphasense; las diez estaciones simulan las 12 variables; en modo real, los gases adicionales siguen restringidos a SIGMA-10. El nuevo firmware, las calibraciones individuales y el prototipo están pendientes. Los presupuestos antiguos del repositorio no corresponden a este nuevo diseño.
 
 ## 1. Presupuesto de una estación Pro
 
@@ -262,7 +262,7 @@ No necesitas sensores para ejecutar la simulación MQTT. La demo crea un broker 
 
 ```bash
 sudo apt update
-sudo apt install -y git build-essential pkg-config curl python3 nodejs ca-certificates mosquitto mosquitto-clients
+sudo apt install -y git build-essential pkg-config curl python3 python3-venv nodejs ca-certificates mosquitto mosquitto-clients
 git clone --branch mqtt-hibrido https://github.com/RiveMaster/SIGMA-Rust.git
 cd SIGMA-Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -275,7 +275,9 @@ source "$HOME/.cargo/env"
 cargo test --all-targets
 cargo build --release
 test -f tokens.json || python3 deploy/generar_tokens.py
-python3 deploy/demo.py
+python3 -m venv .venv
+.venv/bin/python -m pip install "paho-mqtt>=2,<3"
+.venv/bin/python deploy/demo.py
 ```
 
 Abre `http://localhost:8080`. Si accedes desde otro ordenador, ejecuta allí:
@@ -293,7 +295,7 @@ git pull --ff-only origin mqtt-hibrido
 cargo build --release
 ```
 
-No regeneres los tokens existentes. Recuerda que la demo publicada todavía no simula los cuatro gases adicionales en todos los nodos.
+No regeneres los tokens existentes. La demo simula las 12 variables en las diez estaciones, con una muestra cada cinco segundos y valores independientes. Comprueba en la API que SQLite ha recibido una muestra nueva y completa de cada nodo antes de anunciar `Comprobación OK: 10/10 nodos, 12/12 variables por nodo`. Si faltan lecturas, indica los nodos y campos pendientes (espera máxima de 120 segundos). Los datos reales permanecen separados. En modo real, el lector de gases de referencia sigue limitado al nodo Pro; el firmware ESP32-C6 y las calibraciones individuales siguen pendientes.
 
 ## 6. Referencias de calidad del aire (OMS 2021)
 
