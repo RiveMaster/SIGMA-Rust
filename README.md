@@ -297,6 +297,22 @@ cargo build --release
 
 No regeneres los tokens existentes. La demo simula las 12 variables en las diez estaciones, con una muestra cada cinco segundos y valores independientes. Comprueba en la API que SQLite ha recibido una muestra nueva y completa de cada nodo antes de anunciar `Comprobación OK: 10/10 nodos, 12/12 variables por nodo`. Si faltan lecturas, indica los nodos y campos pendientes (espera máxima de 120 segundos). Los datos reales permanecen separados. En modo real, el lector de gases de referencia sigue limitado al nodo Pro; el firmware ESP32-C6 y las calibraciones individuales siguen pendientes.
 
+### Si Mosquitto no puede abrir el archivo de la demo en Ubuntu 26.04
+
+Ejecuta `sudo journalctl -k --since "10 minutes ago" | grep -i mosquitto`. Si aparece una denegación de AppArmor para `/tmp/sigma-mqtt-.../broker/mosquitto.conf`, el perfil del paquete impide leer la configuración temporal privada. Comprueba primero que existe `/etc/apparmor.d/mosquitto` y que incluye `<local/mosquitto>`.
+
+Añade una excepción de solo lectura limitada a los tres archivos del broker cuyo propietario es el usuario que ejecuta la demo:
+
+```bash
+sudo mkdir -p /etc/apparmor.d/local
+sudo touch /etc/apparmor.d/local/mosquitto
+rule='owner /tmp/sigma-mqtt-*/broker/{mosquitto.conf,passwd,acl} r,'
+sudo grep -Fxq "$rule" /etc/apparmor.d/local/mosquitto || printf '%s\n' "$rule" | sudo tee -a /etc/apparmor.d/local/mosquitto
+sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+```
+
+No desactives AppArmor. Ejecuta `.venv/bin/python deploy/demo.py` como usuario habitual, sin sudo. Si el perfil tiene otro nombre, consulta sus inclusiones locales antes de aplicar la regla. La demo conserva las credenciales privadas, el listener 127.0.0.1:18883 y la autenticación MQTT.
+
 ## 6. Referencias de calidad del aire (OMS 2021)
 
 | Contaminante | Referencia | Media |
