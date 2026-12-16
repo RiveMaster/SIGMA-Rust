@@ -1,4 +1,8 @@
-# SIGMA · Calidad del aire en colegios
+<img width="730" height="750" alt="sa" src="https://github.com/user-attachments/assets/2903df01-43a8-4d07-996a-c86d7af983f1" />
+<img width="1752" height="897" alt="da" src="https://github.com/user-attachments/assets/51b7d57d-88b7-46a4-9e41-6c980c19e710" />
+
+# SIGMA · Calidad del aire en colegios[SIGMA_montaje_interactivo.html](https://github.com/user-attachments/files/36311819/SIGMA_montaje_interactivo.html)
+
 
 SIGMA es una propuesta para medir la calidad del aire exterior en **10 colegios de Logroño**. Cada estación tendrá sus propios sensores, energía solar y conexión Wi-Fi. Los datos se enviarán cada minuto a un servidor municipal.
 
@@ -118,8 +122,10 @@ Todas las estaciones tendrán las mismas variables, pero **cada una medirá sus 
 
 ## 4. Cómo funciona
 
+Arquitectura objetivo. El código de referencia en master sigue utilizando HTTPS POST; la evolución MQTT se explica a continuación.
+
 ```text
-Sensores → ESP32-C6 (Rust) → Wi-Fi / HTTPS
+Sensores → ESP32-C6 (Rust, pendiente) → Wi-Fi / MQTT con TLS (propuesto)
                                   ↓
                      Servidor municipal Ubuntu
                                   ↓
@@ -131,6 +137,90 @@ Sensores → ESP32-C6 (Rust) → Wi-Fi / HTTPS
 Cada nodo tendrá una credencial propia y una cola local para guardar muestras cuando falle la red. El diseño prevé recuperar la comunicación sin duplicar registros. El servidor conserva los datos y muestra lecturas recientes y medias. Los modos real y simulado deben permanecer separados. No publicar credenciales ni abrir el puerto interno a Internet.
 
 **Energía y exterior:** panel de 100 W, batería LiFePO4 de 30 Ah, caja IP65 para electrónica y toma de aire a unos 1,5 m. Con 1,5 horas solares pico y un rendimiento supuesto del 65 %, se estiman 97,5 Wh/día; a 4 W de consumo medio, 3,2 días teóricos sin sol. El margen diario es solo 1,5 Wh. Validar consumo, sombras, frío, protección de carga bajo cero y montaje seguro. La estación completa no está certificada IP65.
+
+## 4.1. Por qué hemos elegido estas tecnologías
+
+El objetivo es medir en diez colegios con un presupuesto limitado, reducir el mantenimiento y conservar el control municipal de los datos. Las decisiones siguientes son criterios de diseño, no resultados de pruebas de rendimiento o precisión.
+
+### Software y servidor
+
+| Tecnología | Por qué la elegimos | Qué debemos tener en cuenta |
+|---|---|---|
+| Rust | Compila a código nativo, no necesita recolector de basura y su sistema de tipos y propiedad ayuda a prevenir errores de memoria y concurrencia. Es útil para un servicio continuo y para compartir lógica entre servidor y nodos. | No elimina todos los fallos; el acceso a hardware y las dependencias deben probarse. Frente a Python exige más desarrollo inicial; frente a C/C++ ofrece mayores garantías de seguridad de memoria en código seguro. |
+| Cargo | Gestiona dependencias, compilación y pruebas de Rust con una herramienta común. | Revisar versiones y vulnerabilidades de dependencias. |
+| Ubuntu Server 26.04 LTS | Permite administrar un servidor Linux sin entorno gráfico, con paquetes, actualizaciones de seguridad y herramientas conocidas por administradores. | Mantenerlo actualizado y verificar compatibilidad del equipo. |
+| Axum y Tokio | Axum implementa la API HTTP y Tokio permite atender conexiones de forma asíncrona. | La versión actual usa acceso a SQLite protegido por un mutex; no es una garantía de escalabilidad ilimitada. |
+| SQLite | Diez estaciones producen unas 14.400 muestras al día (5.256.000 al año de 365 días). Una base de datos local evita administrar otro servicio y permite consultas e históricos. WAL y sincronización completa favorecen la recuperación. | Un escritor a la vez; medir rendimiento y crecimiento. PostgreSQL sería una alternativa si aumentan mucho los usuarios, nodos o análisis concurrentes. |
+| JSON | Formato legible, fácil de probar y compatible con Rust, Python y la web. Permite distinguir una lectura ausente (`null`) de un cero real. | Más voluminoso que CBOR o formatos binarios; aceptable como punto de partida para diez nodos. |
+| HTML, CSS y JavaScript | Panel accesible desde el navegador sin instalar aplicaciones ni depender de servicios externos para la interfaz. | No sustituye a la autenticación del proxy ni a las pruebas de accesibilidad. |
+| Python | Facilita la simulación, scripts de administración y el puente MQTT experimental, sin reescribir la adquisición ni la API Rust. | No se ejecutará como firmware del ESP32-C6; el puente experimental añade un proceso que mantener. |
+| Caddy / HTTPS | Proxy TLS delante de Axum; permite gestionar certificados y mantener la API interna en localhost. | Configurar DNS, certificados, firewall y política de acceso municipal. |
+| Git, GitHub y MIT | Historial de cambios, revisión de código, colaboración y licencia permisiva para reutilizar el software propio. | No publicar tokens, claves, bases de datos reales ni calibraciones privadas; revisar licencias de dependencias. |
+
+### Comunicaciones: por qué MQTT + HTTPS
+
+Al principio se eligió HTTPS POST porque diez envíos por minuto son una carga pequeña, el servidor puede responder a cada petición y no se necesita un broker. Con la necesidad de enviar órdenes y avisos a un colegio concreto, proponemos una arquitectura híbrida.
+
+| Método | Uso en SIGMA | Motivo |
+|---|---|---|
+| MQTT sobre TLS (habitualmente 8883) | Mediciones, estado y avisos individuales | Publicación/suscripción bidireccional, mensajes pequeños, reconexión y canales independientes por nodo. QoS 1 permite reintentos, aunque puede duplicar mensajes. |
+| HTTPS POST | API de recepción original y compatibilidad | Peticiones sencillas, autenticadas y fáciles de depurar. En la rama experimental, el puente llama a la API mediante HTTP **solo en localhost**, no por Internet. |
+| HTTPS GET | Panel web y futura descarga de archivos de actualización | Compatible con navegadores y descargas de archivos; permite verificar certificados, tamaño, hash y, para firmware, firma digital. La descarga e instalación OTA aún no están implementadas. |
+| Mosquitto | Broker MQTT en el servidor municipal | Software abierto que distribuye mensajes entre nodos, administrador y puente. Evita desarrollar un broker propio. |
+| Wi-Fi | Conexión de las estaciones a la red del colegio | Aprovecha infraestructura existente si hay cobertura y autorización, sin contratar diez líneas móviles. | 
+
+```mermaid
+flowchart LR
+    N["Nodo Linux / futuro ESP32-C6"] <-->|MQTT con TLS| M["Mosquitto"]
+    A["Administrador autorizado"] -->|Aviso a un nodo| M
+    M <-->|Mediciones y ACK| B["Puente Python"]
+    B -->|HTTP POST en localhost| R["API Rust"]
+    R --> D["SQLite"]
+    W["Navegador"] -->|HTTPS| P["Caddy"]
+    P --> R
+    N -.->|Futura descarga HTTPS firmada| F["Archivos de actualización"]
+```
+
+Ejemplo de canales MQTT para SIGMA-04: `sigma/real/SIGMA-04/mediciones`, `estado`, `comandos`, `ack` y `recibido` (cada sufijo bajo el mismo prefijo). Cada estación tiene credenciales y permisos propios. El modo demo utiliza `sigma/demo/...`.
+
+- **Fiabilidad:** no basta el PUBACK de MQTT: el nodo conserva la muestra local hasta recibir un ACK de aplicación después de que la API confirme el almacenamiento. La clave nodo + fecha evita duplicados; la rama experimental mantiene esta lógica.
+- **Seguridad:** TLS, certificado verificado, credenciales distintas y reglas ACL por nodo. MQTT no es cifrado por sí solo. La demo usa un broker local sin TLS exclusivamente para pruebas.
+- **Actualización remota:** MQTT notifica a qué nodo va el archivo; el mecanismo experimental valida y guarda el aviso, no ejecuta órdenes arbitrarias. HTTPS para descargar y verificar firmware firmado es un objetivo pendiente, así como la instalación segura, protección contra versiones antiguas y recuperación ante fallos.
+- **Alternativas:** WebSocket mantiene un canal bidireccional pero obliga a diseñar más lógica de distribución; TCP/UDP directos requieren más trabajo de protocolo y seguridad (UDP no garantiza entrega); CoAP puede ahorrar recursos, pero integra peor con la infraestructura web prevista. MQTT introduce un broker, más configuración y un punto adicional de fallo. La ventaja energética frente a HTTPS debe medirse, no darse por demostrada.
+
+### Sensores y electrónica
+
+| Componente | Por qué se propone |
+|---|---|
+| SCD41 | Mide CO₂ mediante tecnología fotoacústica NDIR; proporciona una medición específica de CO₂ en lugar de estimarlo a partir de COV. Es complementario a los seis contaminantes de la OMS. Validar condiciones exteriores y calibración. |
+| SEN55 | Integra partículas PM2.5/PM10 e índices COV/NOx en un módulo, reduciendo cableado y número de sensores. Los índices no son concentraciones de gases; requiere flujo de aire y protección frente a condensación. |
+| SPEC 110-507 (NO₂), 110-406 (O₃), 110-102 (CO), 110-601 (SO₂) | Cuatro celdas electroquímicas específicas para completar los seis contaminantes prioritarios junto con las partículas. Se proponen por su coste frente a Alphasense, para equipar los diez colegios por igual. Falta demostrar sensibilidad, selectividad, calibración e incertidumbre; no se garantiza equivalencia con instrumentos oficiales. |
+| BME280 | Mide temperatura, humedad y presión en un solo módulo. Aporta contexto meteorológico y datos para evaluar compensaciones ambientales, sin garantizar por sí mismo la corrección de los gases. |
+| ESP32-C6 | Microcontrolador con Wi-Fi integrado y menor coste que un ordenador Linux completo. Puede reducir el consumo, pero hay que medirlo con los sensores reales. El firmware Rust embebido está pendiente; Olimex A64/Linux sigue siendo la plataforma del código de referencia. |
+| I²C | Permite comunicar varios sensores digitales con dos líneas de señal y masa común. Verificar niveles de 3,3 V, direcciones y longitud del bus; un cortocircuito puede afectar a varios sensores. |
+| 4 × LMP91000 | Cada celda SPEC necesita acondicionamiento de su pequeña corriente y polarización adecuada. Un circuito por gas permite ajustar el canal; resolver la dirección I²C compartida y mantener la polarización. |
+| ADS1115 | Convertidor analógico-digital de 16 bits con cuatro entradas para digitalizar las cuatro salidas del acondicionamiento. Los 16 bits no garantizan la precisión de las concentraciones. |
+| PCB y conectores | Una placa común permite repetir el montaje y reducir errores de cableado en las diez estaciones. El circuito, referencias analógicas, protección y costes todavía deben validarse. |
+
+### Energía, montaje y almacenamiento
+
+| Elemento | Por qué se propone |
+|---|---|
+| Panel solar de 100 W | Evita depender de una toma de corriente en cada patio. Se ha elegido como compromiso entre precio, tamaño y potencia; el margen estimado en invierno es pequeño. |
+| LiFePO4 de 30 Ah | Almacena energía para la noche y días nublados; química con buena vida de ciclos y estabilidad térmica relativa. Validar protección de carga bajo cero, capacidad, BMS y disponibilidad. |
+| MPPT Victron 75/15 | Adapta el punto de trabajo del panel para aprovechar energía solar y gestionar la carga. Configurar el perfil de batería y comprobar límites eléctricos. |
+| DC/DC 5 V | Reduce la tensión variable de la batería a una alimentación apropiada para la electrónica de 5 V; los circuitos de 3,3 V requieren su regulación correspondiente. |
+| Caja IP65 y prensaestopas | Protegen la electrónica del polvo y chorros de agua según la clasificación de la envolvente; la estación montada no está certificada y el muestreo necesita acceso al aire. |
+| Garita, mástil y soporte | Ayudan a evitar radiación solar directa sobre sensores meteorológicos y permiten una posición de muestreo representativa y un panel orientable. Comprobar viento, anclajes y seguridad escolar. |
+| Fusibles, cables y borneras | Protegen los conductores y facilitan mantenimiento; dimensionar protecciones según corriente, sección y capacidad de corte. |
+| Dell PowerEdge T430 reacondicionado | Permite concentrar base de datos, API, broker y panel en un servidor municipal con 32 GB RAM y dos SSD, dentro del presupuesto provisional. Confirmar soporte, consumo, garantía y aceptación municipal. |
+| RAID 1, SAI y disco externo | El espejo reduce el impacto de un fallo de disco, el SAI protege frente a cortes y la copia independiente permite recuperar datos. RAID no es una copia de seguridad; probar restauraciones. |
+| Cola local y muestra cada minuto | Permiten seguir midiendo si falla la red y obtener series comparables entre colegios sin tráfico excesivo. El nodo Linux guarda hasta 10.080 muestras (7 días a 1/min); el almacenamiento del ESP32-C6 aún debe dimensionarse. |
+| Diez estaciones iguales | Simplifican compras, repuestos, mantenimiento y comparación de colegios. Cada una mide independientemente y necesita calibración propia. |
+
+La calibración, instalación y reserva de imprevistos son necesarias para que el proyecto sea utilizable y mantenible, no solo para comprar sensores. Los 11.260,51 € siguen siendo una estimación; no son una oferta cerrada.
+
+**Estado de esta rama (`master`):** el código v0.4 utiliza HTTPS POST para las mediciones. La arquitectura híbrida se desarrolla en la [rama mqtt-hibrido](https://github.com/RiveMaster/SIGMA-Rust/tree/mqtt-hibrido); aún no está integrada en master.
 
 ## Montaje visual de una estación Pro
 
@@ -150,7 +240,7 @@ flowchart TD
     SPEC["4 celdas SPEC · NO₂ / O₃ / SO₂ / CO"] --> AFE["4 LMP91000 · PCB a validar"]
     AFE -->|4 salidas analógicas| ADC["ADS1115"]
     ADC <-->|I2C| ESP
-    ESP -->|Wi-Fi / HTTPS| SERVER["Servidor Ubuntu · SQLite"]
+    ESP -->|Wi-Fi / MQTT con TLS propuesto| SERVER["Servidor Ubuntu · SQLite"]
     SERVER --> WEB["Panel web SIGMA"]
 ```
 
@@ -233,4 +323,140 @@ Fuentes: [OMS](https://www.who.int/es/news-room/fact-sheets/detail/ambient-%28ou
 - [README técnico histórico completo](https://github.com/RiveMaster/SIGMA-Rust/blob/1170fb1d8c6ef1f75a6dbcf133ac25048a35f39d/README.md): instrucciones detalladas de Linux/A64, API, almacenamiento, calibración Alphasense y referencias del diseño antiguo.
 - [Presupuesto CSV anterior](presupuesto.csv) y [Excel anterior](presupuestos/SIGMA_Componentes_Precios_Links.xlsx): **archivos históricos**, no corresponden a la lista de compra actual.
 
+## 9. Montaje del circuito interno
+1. Alimentación de la ESP32-C6
+La electricidad seguirá este recorrido:
+Panel solar de 100 W
+        ↓
+Regulador Victron MPPT 75/15
+        ↕
+Batería LiFePO4 de 12,8 V y 30 Ah
+        ↓
+Distribución protegida mediante fusibles
+        ↓
+Convertidor DC/DC de 5 V
+        ↓
+ESP32-C6 y sensores
+
+
+La ESP32-C6 recibe 5 V regulados mediante su entrada de alimentación correspondiente. Para los componentes que necesitan 3,3 V se utilizará una alimentación regulada adecuada, dimensionada para todos ellos.
+
+Nunca debemos conectar directamente los 12,8 V de la batería a la ESP32-C6 ni a su conector para baterías LiPo.
+2. Pines que utilizaremos en la ESP32-C6
+Propongo utilizar el bus I²C disponible en el conector UEXT de la Olimex.
+Pin o señal	Función	Color de cable propuesto
+5 V	Alimentación	Rojo
+3,3 V	Alimentación de sensores	Naranja
+GND	Masa común	Negro
+GPIO6 (SDA)	Transmisión de datos I²C	Azul
+GPIO7 (SCL)	Reloj I²C	Amarillo
+
+Los GPIO6 y GPIO7 corresponden a las señales SDA y SCL del diseño Olimex. 
+PDF+1
+
+3. Conectar el SCD41 — CO₂
+Este sensor se conecta directamente mediante cuatro cables.
+SCD41 Adafruit	Conexión
+VIN	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+
+Dirección I²C: 0x62. 
+Adafruit Learning System
+
+4. Conectar el SEN55 — Partículas, COV y NOx
+Este sensor necesita 5 V de alimentación, aunque sus señales de comunicación son compatibles con la lógica de 3,3 V.
+Pin SEN55	Nombre	Conexión
+1	VDD	5 V
+2	GND	GND común
+3	SDA	GPIO6
+4	SCL	GPIO7
+5	SEL	GND
+6	NC	Sin conectar
+
+Dirección I²C: 0x69. 
+alldatasheet.es+1
+
+
+La conexión SEL a GND activa la interfaz I²C.
+5. Conectar el BME280 — Meteorología
+BME280 Adafruit	Conexión
+VIN	3,3 V
+GND	GND común
+SDI	GPIO6 (SDA)
+SCK	GPIO7 (SCL)
+
+Dirección I²C predeterminada: 0x77. 
+Adafruit Learning System
+
+
+Este sensor estará situado fuera del armario estanco, dentro de la garita meteorológica.
+6. Conectar los cuatro sensores SPEC
+Los sensores electroquímicos no se pueden conectar directamente a la ESP32-C6. Cada uno necesita su propio LMP91000, que acondiciona la señal eléctrica generada por el sensor.
+Sensor	Gas	Conexión
+SPEC 110-507	NO₂	LMP91000 nº 1
+SPEC 110-406	O₃	LMP91000 nº 2
+SPEC 110-102	CO	LMP91000 nº 3
+SPEC 110-601	SO₂	LMP91000 nº 4
+
+Cada celda tiene tres electrodos que se conectarán a su correspondiente circuito LMP91000.
+Electrodo del sensor	LMP91000
+WE (trabajo)	WE
+RE (referencia)	RE
+CE (contraelectrodo)	CE
+
+La polarización, ganancia y tensión de referencia deben configurarse específicamente para cada modelo de sensor.
+Conexión de los LMP91000
+Señal LMP91000	Conexión
+VDD	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+MENB	GPIO independiente por LMP91000
+VOUT	Entrada analógica del ADS1115
+
+Los cuatro LMP91000 tienen la misma dirección I²C (0x48), por lo que debemos utilizar sus pines MENB para seleccionarlos individualmente durante la comunicación, manteniendo la polarización de los sensores. 
+ti.com+1
+
+7. Conectar el ADS1115
+El ADS1115 convierte las señales analógicas de los cuatro LMP91000 en datos digitales que puede leer la ESP32.
+ADS1115	Conexión
+VDD / VIN	3,3 V
+GND	GND común
+SDA	GPIO6
+SCL	GPIO7
+ADDR	3,3 V
+A0	VOUT del LMP91000 de NO₂
+A1	VOUT del LMP91000 de O₃
+A2	VOUT del LMP91000 de CO
+A3	VOUT del LMP91000 de SO₂
+ALRT	Sin conectar inicialmente
+
+Al configurar ADDR a 3,3 V, el ADS1115 tendrá la dirección 0x49, evitando el conflicto con los LMP91000. 
+Adafruit Learning System+1
+
+8. Resumen de las conexiones
+Componente	Alimentación	Comunicación	Dirección
+ESP32-C6	5 V	Wi-Fi	—
+SCD41	3,3 V	I²C	0x62
+SEN55	5 V	I²C	0x69
+BME280	3,3 V	I²C	0x77
+ADS1115	3,3 V	I²C	0x49
+LMP91000 nº 1	3,3 V	I²C / analógica	0x48
+LMP91000 nº 2	3,3 V	I²C / analógica	0x48
+LMP91000 nº 3	3,3 V	I²C / analógica	0x48
+LMP91000 nº 4	3,3 V	I²C / analógica	0x48
+SPEC NO₂	Mediante LMP91000	Analógica	—
+SPEC O₃	Mediante LMP91000	Analógica	—
+SPEC CO	Mediante LMP91000	Analógica	—
+SPEC SO₂	Mediante LMP91000	Analógica	—
+
+9. Cómo realizaría el montaje
+Utilizaría una PCB personalizada para SIGMA, sobre la que instalaríamos la ESP32-C6, los cuatro LMP91000, el ADS1115 y los conectores para los sensores. Esto reduciría la cantidad de cables sueltos y facilitaría la fabricación de las diez estaciones idénticas.
+
+Antes de fabricar la PCB: falta definir los cuatro GPIO de selección MENB, las resistencias pull-up del bus I²C, el circuito de referencia analógica, el desacoplamiento y la polarización de las celdas. También hay que comprobar la capacidad de alimentación de 3,3 V y mantener las entradas analógicas del ADS1115 dentro de su rango permitido.
+
+Las conexiones anteriores constituyen la propuesta funcional del circuito, no un diseño eléctrico validado listo para fabricar.
+<svg font-family="-apple-system-body, ui-sans-serif, -apple-system, system-ui, &quot;Segoe UI&quot;, Helvetica, &quot;Apple Color Emoji&quot;, Arial, sans-serif, &quot;Segoe UI Emoji&quot;, &quot;Segoe UI Symbol&quot;" font-weight="400" data-d-component="svg" fill="currentColor" style="color:rgb(13, 13, 13)" viewBox="0 0 340 350" width="100%" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="solar" width="25" height="19" patternUnits="userSpaceOnUse"><rect width="25" height="19" fill="#204975" stroke="#90b5d6" stroke-width="1"/></pattern></defs><rect x="163" y="58" width="13" height="274" rx="2" fill="#94a3b8"/><path d="M66 70 L243 23 L277 64 L99 111 Z" fill="url(#solar)" stroke="#94a3b8" stroke-width="4"/><text x="169" y="14" font-size="12" fill="currentColor" text-anchor="middle">Panel solar 100 W</text><rect x="84" y="126" width="169" height="119" rx="5" fill="#dbe4eb" stroke="#64748b" stroke-width="2"/><path d="M72 126 L168 108 L265 126 L265 135 L72 135 Z" fill="#94a3b8" stroke="#64748b"/><rect x="96" y="143" width="145" height="90" rx="4" fill="#edf2f6" stroke="#64748b"/><text x="168" y="161" font-size="12" fill="#26384a" font-weight="bold" text-anchor="middle">Caja IP66 cerrada</text><text x="168" y="179" font-size="11" fill="#26384a" text-anchor="middle">ESP32-C6 · MPPT</text><text x="168" y="195" font-size="11" fill="#26384a" text-anchor="middle">Batería · protecciones</text><text x="168" y="211" font-size="11" fill="#26384a" text-anchor="middle">PCB · ADC</text><rect x="114" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="142" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="195" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="220" y="245" width="10" height="8" rx="2" fill="#64748b"/><rect x="85" y="270" width="164" height="47" rx="5" fill="#e2ece7" stroke="#559477"/><path d="M94 308 v5" stroke="#559477" stroke-width="2"/><path d="M107 308 v5" stroke="#559477" stroke-width="2"/><path d="M120 308 v5" stroke="#559477" stroke-width="2"/><path d="M133 308 v5" stroke="#559477" stroke-width="2"/><path d="M146 308 v5" stroke="#559477" stroke-width="2"/><path d="M159 308 v5" stroke="#559477" stroke-width="2"/><path d="M172 308 v5" stroke="#559477" stroke-width="2"/><path d="M185 308 v5" stroke="#559477" stroke-width="2"/><path d="M198 308 v5" stroke="#559477" stroke-width="2"/><path d="M211 308 v5" stroke="#559477" stroke-width="2"/><path d="M224 308 v5" stroke="#559477" stroke-width="2"/><path d="M237 308 v5" stroke="#559477" stroke-width="2"/><text x="167" y="286" font-size="11" fill="#265c45" font-weight="bold" text-anchor="middle">Módulo ventilado</text><text x="167" y="300" font-size="10" fill="#265c45" text-anchor="middle">SEN55 · SCD41 · SPEC</text><path d="M252 200 H295 V232" fill="none" stroke="#94a3b8" stroke-width="5"/><path d="M274 232 L285 225 H305 L316 232 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 241 L285 234 H305 L316 241 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 250 L285 243 H305 L316 250 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 259 L285 252 H305 L316 259 Z" fill="#f3f4f6" stroke="#94a3b8"/><path d="M274 268 L285 261 H305 L316 268 Z" fill="#f3f4f6" stroke="#94a3b8"/><text x="295" y="286" font-size="10" fill="currentColor" text-anchor="middle">BME280</text><path d="M107 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M153 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M214 340 v-17 m-4 5 l4 -5 4 5" fill="none" stroke="#16a34a" stroke-width="2"/></svg>
 Licencia del código: [MIT](LICENSE).
